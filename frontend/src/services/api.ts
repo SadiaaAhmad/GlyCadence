@@ -268,6 +268,7 @@ export const apiClient = {
       };
       suitability_verdict: string;
       steps: string[];
+      verification?: import("@/types/glycadence").RagVerification;
     }>(`/api/v1/patients/${pid}/meals/from-ingredients`, {
       method: "POST",
       body: JSON.stringify(body),
@@ -277,5 +278,35 @@ export const apiClient = {
     fetchJson<PatientSummary>(`/api/v1/patients/${pid}`, {
       method: "PATCH",
       body: JSON.stringify({ display_name }),
+    }),
+
+  queryRag: (pid: string, query: string, categories?: string[]) =>
+    fetchJson<{
+      patient_id: string;
+      query: string;
+      answer: string;
+      execution_mode: string;
+      verification: import("@/types/glycadence").RagVerification;
+      voice_walkthrough: string;
+    }>(`/api/v1/patients/${pid}/rag/query`, {
+      method: "POST",
+      body: JSON.stringify({ query, categories }),
+    }),
+
+  getVoiceWalkthrough: (
+    pid: string,
+    body: {
+      topic: string;
+      domain: "chat" | "meals" | "medications" | "exercise" | "wellbeing" | "ramadan" | "overall";
+      last_answer?: string;
+    }
+  ) =>
+    fetchJson<{
+      patient_id: string;
+      spoken_script: string;
+      verification: import("@/types/glycadence").RagVerification;
+    }>(`/api/v1/patients/${pid}/voice/walkthrough`, {
+      method: "POST",
+      body: JSON.stringify(body),
     }),
 };

@@ -207,11 +207,39 @@ def get_medicines_summary(
     )
     rhy_res = run_rhythm_agent(db, patient, readings_all)
     glucose_links = [f["rendered_text"] for f in rhy_res.get("findings", []) if f.get("kind") in ("low_risk", "low_risk_reassurance", "today_snapshot")]
-    plain_explanations = {
-        "Biguanide": "Helps your body use its own insulin better; usually taken with meals to ease stomach comfort.",
-        "Sulfonylurea": "Helps release more insulin; can lower sugar further if a meal is delayed or skipped.",
-        "Basal Insulin": "Provides steady background insulin across 24 hours; monitor overnight & fasting levels.",
-    }
+    from app.models import ClinicalRecord
+    from app.rag.reliability import verify_rag_recommendation
+    from app.rag.retriever import retrieve_hybrid
+
+    latest_lab = db.scalar(
+        select(ClinicalRecord)
+        .where(ClinicalRecord.patient_id == patient.id)
+        .order_by(ClinicalRecord.recorded_at.desc())
+        .limit(1)
+    )
+    egfr = latest_lab.egfr if latest_lab else None
+    med_query = (
+        f"diabetes medication guidance for {patient.diabetes_type} "
+        + " ".join(f"{m.medication_name} {m.drug_class or ''}" for m in meds)
+        + (f" kidney eGFR {round(egfr)}" if egfr is not None else "")
+    )
+    rag_chunks = retrieve_hybrid(
+        db,
+        patient=patient,
+        query=med_query,
+        categories=["medications", "glycemic_targets"],
+        top_k=4,
+        include_patient_records=True,
+        refresh_patient=True,
+    )
+
+    def _explain_from_rag(drug_class: str | None, med_name: str) -> str:
+        needle = (drug_class or med_name).lower()
+        for ch in rag_chunks:
+            if ch.scope == "global" and any(tok in ch.snippet.lower() for tok in needle.split() if len(tok) >= 4):
+                return f"{ch.snippet.split('.')[0].strip()}. [{ch.citation_id}: {ch.organization}]"
+        return "Prescribed by your clinician; review mechanism and timing with your doctor before any change."
+
     med_items = []
     for m in meds:
         st = stocks.get(m.id)
@@ -223,7 +251,7 @@ def get_medicines_summary(
                 "drug_class": m.drug_class,
                 "dose": m.recorded_dose,
                 "schedule": m.prescribed_schedule,
-                "plain_explanation": plain_explanations.get(m.drug_class or "", "Prescribed by your clinician; ask them before any schedule or dose change."),
+                "plain_explanation": _explain_from_rag(m.drug_class, m.medication_name),
                 "hypo_risk": any(k in (m.drug_class or "").lower() or k in m.medication_name.lower() for k in ("sulfonylurea", "gliclazide", "insulin")),
                 "units_on_hand": st.units_on_hand if st else None,
                 "days_left": days_left,
@@ -231,6 +259,7 @@ def get_medicines_summary(
         )
 
     vals = [float(r.glucose_mg_dl) for r in readings_all]
+    latest_v = vals[-1] if vals else None
     avg_g = round(sum(vals) / len(vals), 1) if vals else None
     highs = sum(1 for v in vals if v >= 180)
     lows = sum(1 for v in vals if v < 70)
@@ -238,15 +267,35 @@ def get_medicines_summary(
     has_hypo_med = any(item["hypo_risk"] for item in med_items)
     safety_disclaimer = "Discuss with and get a prescription from your doctor before starting or changing any medicine."
     agent_recommendations: list[dict] = []
-    if not meds:
+
+    if patient.diabetes_type == "T1D":
         agent_recommendations.append(
             {
-                "title": "Ask your doctor about first-line glucose support",
-                "option_class": "Biguanide (e.g., Metformin) or lifestyle-first plan",
+                "title": "Type 1 diabetes insulin regimen review",
+                "option_class": "Basal-bolus insulin or insulin pump (ADA 2025)",
+                "why": f"For T1D, exogenous insulin is essential (observed {len(vals)} readings, average {avg_g} mg/dL, {lows} lows, {highs} highs). Oral T2D agents alone cannot replace insulin.",
+                "disclaimer": safety_disclaimer,
+            }
+        )
+    elif egfr is not None and egfr < 30:
+        agent_recommendations.append(
+            {
+                "title": "Renal-safe medication review (eGFR < 30)",
+                "option_class": "Avoid Metformin; discuss renal-adjusted therapy with nephrology/endocrinology",
+                "why": f"Latest recorded kidney eGFR is {round(egfr)} mL/min/1.73m2 (<30), where ADA 2025 guidelines contraindicate Metformin.",
+                "disclaimer": safety_disclaimer,
+            }
+        )
+    elif not meds:
+        agent_recommendations.append(
+            {
+                "title": f"Personalized first-line discussion for {patient.diabetes_type}",
+                "option_class": "Lifestyle + Metformin or cardiorenal option (per ADA 2025)",
                 "why": (
-                    f"Your recent average reading is {avg_g} mg/dL across {len(vals)} readings with {highs} readings at or above 180 mg/dL."
+                    f"Recent average is {avg_g} mg/dL across {len(vals)} readings ({highs} >= 180 mg/dL)"
+                    + (f", eGFR {round(egfr)}." if egfr is not None else ". Add kidney eGFR lab if available.")
                     if avg_g is not None
-                    else "Log your morning, mid-day, and night readings in Daily Pulse so Dose Diary can tailor clinician discussion points."
+                    else "Log Morning, Mid-Day, and Night readings in Daily Pulse so Dose Diary can personalize discussion points."
                 ),
                 "disclaimer": safety_disclaimer,
             }
@@ -256,8 +305,8 @@ def get_medicines_summary(
             agent_recommendations.append(
                 {
                     "title": "Review post-meal & fasting spikes with your clinician",
-                    "option_class": "Meal-time timing check or SGLT2i / GLP-1 RA discussion" if has_metformin else "Metformin or meal-timed therapy review",
-                    "why": f"Observed {highs} readings >= 180 mg/dL (average {avg_g} mg/dL). Pairing carb-moderate meals with consistent dose timing helps flatten spikes.",
+                    "option_class": "SGLT2i / GLP-1 RA or meal-timing review (ADA 2025)" if has_metformin else "First-line Biguanide or meal-timed therapy review",
+                    "why": f"Observed {highs} readings >= 180 mg/dL (average {avg_g} mg/dL)" + (f" with eGFR {round(egfr)}." if egfr is not None else "."),
                     "disclaimer": safety_disclaimer,
                 }
             )
@@ -265,7 +314,7 @@ def get_medicines_summary(
             agent_recommendations.append(
                 {
                     "title": "Check for low-sugar safety buffer",
-                    "option_class": "Sulfonylurea / Insulin dose timing review",
+                    "option_class": "Sulfonylurea / Insulin dose timing review (ADA 2025)",
                     "why": f"Detected {lows} low readings (< 70 mg/dL) while taking a low-sugar-capable medicine. Never skip meals after dosing.",
                     "disclaimer": safety_disclaimer,
                 }
@@ -279,6 +328,16 @@ def get_medicines_summary(
                     "disclaimer": safety_disclaimer,
                 }
             )
+
+    rec_summary_text = " ".join(f"{r['title']}: {r['option_class']}. {r['why']}" for r in agent_recommendations)
+    verification = verify_rag_recommendation(
+        domain="medications",
+        text=rec_summary_text,
+        retrieved_chunks=rag_chunks,
+        diabetes_type=patient.diabetes_type,
+        latest_glucose_mg_dl=latest_v,
+        egfr=egfr,
+    )
 
     return {
         "patient_id": str(patient.id),
@@ -297,6 +356,7 @@ def get_medicines_summary(
         "glucose_context": glucose_links,
         "agent_recommendations": agent_recommendations,
         "safety_disclaimer": safety_disclaimer,
+        "verification": verification,
     }
 
 
@@ -619,10 +679,31 @@ def get_exercise_plan(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> dict:
+    from app.rag.reliability import verify_rag_recommendation
+    from app.rag.retriever import retrieve_hybrid
+
     patient = require_patient_access(patient_id, current_user, db, write=False)
     readings, _, meds, _, _ = _load_core(db, patient.id)
     mover = run_mover_agent(db, patient, readings, meds)
-    return {"patient_id": str(patient.id), "mover": mover}
+    latest_v = readings[-1].glucose_mg_dl if readings else None
+    rag_chunks = retrieve_hybrid(
+        db,
+        patient=patient,
+        query=f"diabetes physical activity exercise safety {patient.diabetes_type}",
+        categories=["exercise", "glycemic_targets"],
+        top_k=4,
+        include_patient_records=True,
+        refresh_patient=True,
+    )
+    mover_text = " ".join(f["rendered_text"] for f in mover.get("findings", []))
+    verification = verify_rag_recommendation(
+        domain="exercise",
+        text=mover_text,
+        retrieved_chunks=rag_chunks,
+        diabetes_type=patient.diabetes_type,
+        latest_glucose_mg_dl=latest_v,
+    )
+    return {"patient_id": str(patient.id), "mover": mover, "verification": verification}
 
 
 @router.post("/exercise/log")
@@ -833,6 +914,20 @@ def talk_to_kindred(
     )
     db.commit()
 
+    from app.rag.reliability import verify_rag_recommendation
+    from app.rag.retriever import retrieve_hybrid
+
+    rag_chunks = retrieve_hybrid(
+        db,
+        patient=patient,
+        query=f"diabetes mental wellbeing stress sleep symptoms {text}",
+        categories=["wellbeing", "glycemic_targets"],
+        top_k=4,
+        include_patient_records=True,
+        refresh_patient=True,
+    )
+    rag_block = "\n".join(f"[{c.citation_id}] ({c.source_title}): {c.snippet}" for c in rag_chunks)
+
     settings = get_settings()
     reply = ""
     mode = "deterministic_fallback"
@@ -841,8 +936,9 @@ def talk_to_kindred(
             "You are Kindred, a warm, empathetic diabetes mental & physical health guardian.\n"
             f"Patient latest glucose: {round(latest_g) if latest_g else 'unknown'} mg/dL.\n"
             f"Recent check-in count: {len(wellbeing)}.\n"
+            f"Retrieved clinical & personal context:\n{rag_block}\n"
             f"Patient says: {text}\n"
-            "Respond in 3-4 caring, practical sentences. Validate their feelings (diabetes burnout/distress is real), "
+            "Respond in 3-4 caring, practical sentences grounded in the retrieved context. Validate their feelings (diabetes burnout/distress is real), "
             "give 1 gentle non-prescriptive comfort/safety step, and ask 1-2 short caring follow-up questions "
             "(e.g., about sleep, foot tingling, blurry vision, or what felt hardest today) so we can note it for their doctor. "
             "Never diagnose or change doses."
@@ -859,9 +955,18 @@ def talk_to_kindred(
             "To understand better: did this start after a specific meal or poor night's sleep, and have you noticed any foot tingling or blurry vision?"
         )
 
+    verification = verify_rag_recommendation(
+        domain="wellbeing",
+        text=reply,
+        retrieved_chunks=rag_chunks,
+        diabetes_type=patient.diabetes_type,
+        latest_glucose_mg_dl=latest_g,
+    )
+
     return {
         "reply": reply,
         "execution_mode": mode,
         "saved_to_memory": True,
         "flagged_for_doctor": is_unwell,
+        "verification": verification,
     }

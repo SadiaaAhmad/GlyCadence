@@ -9,6 +9,7 @@ from app.models.observations import (
     MedicationEvent,
     WellbeingRecord,
 )
+from app.models.rag import RagChunk
 from app.models.v2 import (
     ChatMessage,
     ChatSession,
@@ -41,6 +42,7 @@ __all__ = [
     "Patient",
     "PatientMemory",
     "PatientPreferences",
+    "RagChunk",
     "Recipe",
     "RecipeIngredient",
     "User",

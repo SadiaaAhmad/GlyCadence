@@ -3,8 +3,10 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, Dumbbell, Flame, Pause, Play, RotateCcw, ShieldAlert, ShieldCheck, Timer } from "lucide-react";
 import { BackToMoreButton } from "@/components/ui/BackToMoreButton";
+import { VerificationPanel } from "@/components/ui/VerificationPanel";
 import { usePatientContext } from "@/components/providers/PatientProvider";
 import { apiClient } from "@/services/api";
+import type { RagVerification } from "@/types/glycadence";
 
 interface ExerciseCard {
   weekly_minutes: number;
@@ -13,6 +15,7 @@ interface ExerciseCard {
   target_resistance: number;
   active_days: number;
   safety_note: string;
+  recommended_routines?: WorkoutRoutine[];
   weekly_plan: { day: string; title: string; kind: string; minutes: number }[];
   recent_logs: { id: string; activity_type: string; duration_min: number; intensity: string; logged_at: string }[];
 }
@@ -114,6 +117,8 @@ function RingGauge({ value, max, label, sublabel, color }: { value: number; max:
 export default function ExercisePage() {
   const { activePatientId } = usePatientContext();
   const [card, setCard] = useState<ExerciseCard | null>(null);
+  const [verification, setVerification] = useState<RagVerification | null>(null);
+  const [routines, setRoutines] = useState<WorkoutRoutine[]>(ROUTINES);
   const [preSugar, setPreSugar] = useState<string>("");
   const [sugarChecked, setSugarChecked] = useState(false);
 
@@ -127,9 +132,22 @@ export default function ExercisePage() {
 
   const load = useCallback(async () => {
     if (!activePatientId) return;
-    const res = await apiClient.getExercisePlan(activePatientId);
+    const res = (await apiClient.getExercisePlan(activePatientId)) as {
+      mover?: { cards?: Record<string, unknown>[] };
+      verification?: RagVerification;
+    };
     const found = (res.mover?.cards ?? [])[0] as unknown as ExerciseCard | undefined;
-    if (found) setCard(found);
+    if (found) {
+      setCard(found);
+      if (found.recommended_routines && found.recommended_routines.length > 0) {
+        setRoutines(found.recommended_routines);
+        setSelectedRoutine((prev) => {
+          const match = found.recommended_routines?.find((r) => r.id === prev.id);
+          return match ?? found.recommended_routines![0];
+        });
+      }
+    }
+    if (res.verification) setVerification(res.verification);
   }, [activePatientId]);
 
   useEffect(() => {
@@ -278,10 +296,12 @@ export default function ExercisePage() {
       </div>
 
       {/* Routine Selector + Live Guided Player */}
+      <VerificationPanel verification={verification} />
+
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <div className="gc-card space-y-2.5 p-5">
-          <h2 className="text-base font-bold text-[var(--text-main)]">Step 2: Choose Today’s Session</h2>
-          {ROUTINES.map((r) => {
+          <h2 className="text-base font-bold text-[var(--text-main)]">Step 2: Personalized Sessions</h2>
+          {routines.map((r) => {
             const active = selectedRoutine.id === r.id;
             const disabledForHigh = sugarHigh && r.id !== "stretch";
             return (

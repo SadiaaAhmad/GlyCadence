@@ -102,6 +102,7 @@ class MealPlanSlotOut(BaseModel):
 class MealPlanResponse(BaseModel):
     patient_id: str
     slots: list[MealPlanSlotOut]
+    verification: dict[str, Any] | None = None
 
 
 def _serialize_recipe(
@@ -396,12 +397,19 @@ def get_patient_meal_plan(
             s -= 3.0
         return s
 
+    from app.agents.specialists import recipe_allowed_for_patient
+    from app.rag.reliability import verify_rag_recommendation
+    from app.rag.retriever import retrieve_hybrid
+
+    is_veg = bool(prefs.vegetarian) if prefs else False
+    restrictions = list(patient.dietary_restrictions or [])
+
     slots_out: list[MealPlanSlotOut] = []
     for slot_name, win, reason in slot_specs:
         slot_recipes = [
             _serialize_recipe(r, ings_by_recipe)
             for r in recipes
-            if r.slot == slot_name and not (prefs and prefs.vegetarian and "vegetarian" not in (r.tags or []))
+            if r.slot == slot_name and recipe_allowed_for_patient(r, restrictions, is_veg=is_veg)
         ]
         slot_recipes.sort(key=_score_recipe)
         slots_out.append(
@@ -413,7 +421,30 @@ def get_patient_meal_plan(
             )
         )
 
-    return MealPlanResponse(patient_id=str(patient.id), slots=slots_out)
+    rag_chunks = retrieve_hybrid(
+        db,
+        patient=patient,
+        query=f"diabetes meal plan nutrition {patient.diabetes_type} {' '.join(restrictions)}",
+        categories=["nutrition", "glycemic_targets"],
+        top_k=4,
+        include_patient_records=True,
+        refresh_patient=True,
+    )
+    plan_text = " ".join(r.name for sl in slots_out for r in sl.recommended_recipes[:2])
+    verification = verify_rag_recommendation(
+        domain="meals",
+        text=plan_text,
+        retrieved_chunks=rag_chunks,
+        diabetes_type=patient.diabetes_type,
+        dietary_restrictions=restrictions,
+        vegetarian=is_veg,
+        latest_glucose_mg_dl=latest_val,
+    )
+    return {
+        "patient_id": str(patient.id),
+        "slots": [s.model_dump() for s in slots_out],
+        "verification": verification,
+    }
 
 
 @router.get("/patients/{patient_id}/meals/{meal_id}", response_model=MealDetailOut)
@@ -695,6 +726,30 @@ def create_recipe_from_ingredients(
             if parsed_steps:
                 steps = parsed_steps[:4]
 
+    from app.models import PatientPreferences
+    from app.rag.reliability import verify_rag_recommendation
+    from app.rag.retriever import retrieve_hybrid
+
+    prefs = db.scalar(select(PatientPreferences).where(PatientPreferences.patient_id == patient.id))
+    rag_chunks = retrieve_hybrid(
+        db,
+        patient=patient,
+        query=f"diabetes nutrition {payload.meal_type} {payload.ingredients_text}",
+        categories=["nutrition", "glycemic_targets"],
+        top_k=4,
+        include_patient_records=True,
+        refresh_patient=True,
+    )
+    verification = verify_rag_recommendation(
+        domain="nutrition",
+        text=f"{used_names}. {verdict} {' '.join(steps)}",
+        retrieved_chunks=rag_chunks,
+        diabetes_type=patient.diabetes_type,
+        dietary_restrictions=list(patient.dietary_restrictions or []),
+        vegetarian=bool(prefs.vegetarian) if prefs else False,
+        latest_glucose_mg_dl=latest_val,
+    )
+
     return {
         "recipe_title": f"Custom {payload.meal_type.title()} from Your Kitchen",
         "matched_ingredients": ing_list,
@@ -711,4 +766,5 @@ def create_recipe_from_ingredients(
         },
         "suitability_verdict": verdict,
         "steps": steps,
+        "verification": verification,
     }

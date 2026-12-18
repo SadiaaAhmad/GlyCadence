@@ -437,7 +437,43 @@ def run_cadie_turn(
         m.recorded_dose for m in meds if m.recorded_dose
     }
 
-    # 5. Synthesize question-specific reply (Gemini if enabled, else structured fallback)
+    # 5. Hybrid RAG Retrieval (strictly isolated to global authoritative docs + THIS patient)
+    from app.rag.reliability import verify_rag_recommendation
+    from app.rag.retriever import retrieve_hybrid
+
+    rag_cats: list[str] = []
+    if "meal_advice" in intents or "meal_detail" in intents:
+        rag_cats.append("nutrition")
+    if "medicine_question" in intents:
+        rag_cats.append("medications")
+    if "fasting" in intents:
+        rag_cats.append("ramadan")
+    if "feeling_unwell" in intents:
+        rag_cats.append("wellbeing")
+    if not rag_cats:
+        rag_cats = ["glycemic_targets", "nutrition", "medications"]
+
+    retrieved_chunks = retrieve_hybrid(
+        db,
+        patient=patient,
+        query=user_text,
+        categories=rag_cats,
+        top_k=4,
+        include_patient_records=True,
+        refresh_patient=True,
+    )
+    trace.append(
+        {
+            "helper": "RAG Retriever",
+            "agent": "rag_hybrid_retriever",
+            "status": "ok",
+            "summary": f"Retrieved {len(retrieved_chunks)} verified clinical & personal context chunks (hybrid dense + BM25).",
+            "duration_ms": 12,
+            "data_used": {"citations": [c.source_id for c in retrieved_chunks]},
+        }
+    )
+
+    # 6. Synthesize question-specific reply (Gemini if enabled, else structured fallback)
     settings = get_settings()
     use_gemini = mode in ("auto", "gemini") and _is_gemini_key_usable(settings.gemini_api_key)
     execution_mode = "deterministic_fallback"
@@ -449,16 +485,24 @@ def run_cadie_turn(
     else:
         if use_gemini:
             mem_block = "; ".join(m.fact_text for m in active_memories) if active_memories else "none"
+            rag_block = "\n".join(
+                f"[{c.citation_id}] ({c.source_title}, {c.organization}, {c.source_date}): {c.snippet}"
+                for c in retrieved_chunks
+            )
             prompt = (
-                "You are Cadie, a warm, empathetic Type 2 diabetes companion.\n"
+                f"You are Cadie, a warm, empathetic diabetes companion for a patient with {patient.diabetes_type}.\n"
                 f"Patient question: {user_text}\n"
+                f"Dietary restrictions/allergies: {', '.join(patient.dietary_restrictions or []) or 'none'}\n"
                 f"Active remembered facts: {mem_block}\n"
-                "Verified findings (you MUST ONLY cite numbers present in these findings):\n"
+                "Retrieved Authoritative & Personal Context (RAG):\n"
+                f"{rag_block}\n"
+                "Verified numeric findings (you MUST ONLY cite numbers present in these findings):\n"
                 + "\n".join(f"- {line}" for line in finding_lines)
                 + "\nRules:\n"
-                "1. Answer the patient's SPECIFIC question directly in 3-5 warm plain-English sentences.\n"
-                "2. Never diagnose, never tell the patient to change or stop a dose, never use causal words like 'caused' or 'will spike', and never label foods good/bad.\n"
-                "3. Keep every number identical to the verified findings above."
+                "1. Answer the patient's SPECIFIC question directly in 3-5 warm plain-English sentences grounded strictly in the retrieved context and verified findings.\n"
+                "2. If specific information is missing from the patient's records, explicitly say so rather than guessing.\n"
+                "3. Never diagnose, never tell the patient to change or stop a dose, never use causal words like 'caused' or 'will spike', and never label foods good/bad.\n"
+                "4. Keep every number identical to the verified findings above."
             )
             ok, text, _ = synthesize_plain_text(
                 prompt,
@@ -520,15 +564,32 @@ def run_cadie_turn(
         else:
             draft_text = "I couldn't produce a fully checked summary for that phrasing. Here are your verified cards below."
 
+    latest_g = readings[-1].glucose_mg_dl if readings else None
+    rag_verification = verify_rag_recommendation(
+        domain="chat",
+        text=draft_text,
+        retrieved_chunks=retrieved_chunks,
+        diabetes_type=patient.diabetes_type,
+        dietary_restrictions=list(patient.dietary_restrictions or []),
+        vegetarian=bool(prefs.vegetarian) if prefs else False,
+        latest_glucose_mg_dl=latest_g,
+    )
+    cards.append(
+        {
+            "type": "verification_card",
+            **rag_verification,
+        }
+    )
+
     total_ms = max(1, int((datetime.now(timezone.utc) - started).total_seconds() * 1000))
     trace.append(
         {
             "helper": "Safety Check",
             "agent": "safety_verifier",
             "status": "ok" if ver.passed else "rejected",
-            "summary": "Checked every number and safety rule before showing this reply." if ver.passed else "Removed phrasing that wasn't supported by your data.",
+            "summary": f"Reliability {rag_verification['reliability_score_pct']}% ({rag_verification['status_label']}). Checked every number, citation, and safety rule." if ver.passed else "Removed phrasing that wasn't supported by your data.",
             "duration_ms": total_ms,
-            "data_used": {"failed_reasons": ver.failed_reasons},
+            "data_used": {"failed_reasons": ver.failed_reasons, "reliability_score_pct": rag_verification["reliability_score_pct"]},
         }
     )
 
@@ -541,4 +602,7 @@ def run_cadie_turn(
         "execution_mode": execution_mode,
         "safety_passed": ver.passed,
         "verifier_report": ver.model_dump(),
+        "verification": rag_verification,
+        "citations": rag_verification["citations"],
+        "voice_walkthrough": rag_verification["voice_walkthrough"],
     }

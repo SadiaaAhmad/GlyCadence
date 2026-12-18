@@ -46,6 +46,30 @@ from app.models import (
 from app.services.food_catalog import compute_recipe_nutrition, ensure_food_and_recipe_catalog
 
 
+def recipe_allowed_for_patient(rec: Recipe, restrictions: list[str] | None, is_veg: bool = False) -> bool:
+    """Strictly enforce vegetarian & dietary_restrictions/allergies (dairy, gluten, nuts)."""
+    r_list = [r.lower() for r in (restrictions or [])]
+    if is_veg and "vegetarian" not in r_list:
+        r_list.append("vegetarian")
+    if not r_list:
+        return True
+    tags = [t.lower() for t in (rec.tags or [])]
+    hay = f"{rec.name.lower()} {' '.join(tags)}"
+    if any("veg" in r for r in r_list):
+        if "vegetarian" not in tags or any(k in hay for k in ("chicken", "fish", "beef", "mutton", "keema", "tikka", "meat", "lamb", "prawn")):
+            return False
+    if any(k in r for r in r_list for k in ("dairy", "lactose")):
+        if any(k in hay for k in ("dahi", "yogurt", "raita", "paneer", "milk", "cheese", "ghee", "butter", "lassi")):
+            return False
+    if any(k in r for r in r_list for k in ("gluten", "celiac", "wheat")):
+        if any(k in hay for k in ("roti", "wheat", "atta", "paratha", "naan", "dalia", "bread", "chapati")):
+            return False
+    if any("nut" in r for r in r_list):
+        if any(k in hay for k in ("almond", "walnut", "peanut", "pistachio", "cashew", "nuts")):
+            return False
+    return True
+
+
 @dataclass
 class SubAgentFinding:
     id: str
@@ -378,10 +402,11 @@ def run_plate_agent(
             ings_by_recipe.setdefault(ing.recipe_id, []).append((ing.grams, foods_by_id[ing.food_item_id]))
 
     scored_recipes: list[tuple[float, Recipe, Any]] = []
+    restrictions = list(patient.dietary_restrictions or [])
     for rec in recipes_map.values():
         if rec.slot in ("suhoor", "iftar"):
             continue
-        if is_veg and "vegetarian" not in (rec.tags or []):
+        if not recipe_allowed_for_patient(rec, restrictions, is_veg=is_veg):
             continue
         if budget == "low" and rec.cost_tier == "high":
             continue
@@ -404,12 +429,23 @@ def run_plate_agent(
             }
         )
 
+    r_lower = [r.lower() for r in restrictions]
+    if any(k in r for r in r_lower for k in ("gluten", "celiac", "wheat")):
+        swap_text = "Gluten-free swap tailored to your profile: pair besan (chickpea flour) chilla or measured rice with high-fibre daal and cucumber salad."
+    elif any(k in r for r in r_lower for k in ("dairy", "lactose")):
+        swap_text = "Dairy-free swap tailored to your profile: pair roasted legumes or eggs with olive oil and kachumber salad instead of dahi/raita."
+    elif is_veg or any("veg" in r for r in r_lower):
+        swap_text = "Vegetarian swap tailored to your profile: add cooked chana daal, lobia, or paneer alongside extra salad to boost fibre and protein."
+    else:
+        top_low = scored_recipes[0][1].name if scored_recipes else "high-fibre daal with salad"
+        swap_text = f"Personalized lower-GL option for your profile ({budget} budget): try {top_low} paired with non-starchy salad."
+
     findings.append(
         SubAgentFinding(
             id="plt_swap",
             kind="local_budget_adapter",
-            plain_text_template="Budget-friendly swap option: replace half of white rice with cooked chana daal and kachumber salad to add fibre.",
-            values={},
+            plain_text_template="{swap}",
+            values={"swap": swap_text},
             confidence="high",
         )
     )
@@ -585,11 +621,12 @@ def run_kindred_agent(
         }
         good_days = len(wellbeing) - len(poor_sleep_dates)
 
-        # Compute co-occurring morning glucose (06:00-11:00) on poor-sleep/high-stress vs calmer days (NO causal claim!)
+        # Compute co-occurring morning glucose (06:00-11:00) using CGM or Daily Pulse readings (NO causal claim!)
         cgm_pts, _, _ = resolve_single_device_cgm_points(readings)
-        rough_morning = [p.glucose_mg_dl for p in cgm_pts if p.recorded_at.date() in poor_sleep_dates and 6 <= p.recorded_at.hour <= 11]
+        pts_all = cgm_pts if cgm_pts else readings
+        rough_morning = [p.glucose_mg_dl for p in pts_all if p.recorded_at.date() in poor_sleep_dates and 6 <= p.recorded_at.hour <= 11]
         calm_dates = {w.logged_at.date() for w in wellbeing} - poor_sleep_dates
-        calm_morning = [p.glucose_mg_dl for p in cgm_pts if p.recorded_at.date() in calm_dates and 6 <= p.recorded_at.hour <= 11]
+        calm_morning = [p.glucose_mg_dl for p in pts_all if p.recorded_at.date() in calm_dates and 6 <= p.recorded_at.hour <= 11]
 
         if rough_morning and calm_morning:
             diff = round(mean(rough_morning) - mean(calm_morning))
@@ -728,7 +765,8 @@ def run_roza_guide_agent(
     uses_sulfo = any("sulfonylurea" in (m.drug_class or "").lower() or "gliclazide" in m.medication_name.lower() for m in medications)
 
     cgm_pts, _, _ = resolve_single_device_cgm_points(readings)
-    hypo_days = len({p.recorded_at.date() for p in cgm_pts if p.glucose_mg_dl < 70.0})
+    pts_all = cgm_pts if cgm_pts else readings
+    hypo_days = len({p.recorded_at.date() for p in pts_all if p.glucose_mg_dl < 70.0})
     idf = compute_idf_dar_risk(
         diabetes_type=patient.diabetes_type,
         uses_insulin=uses_insulin,
@@ -737,8 +775,18 @@ def run_roza_guide_agent(
     )
 
     recipes_map = ensure_food_and_recipe_catalog(db)
-    suhoor = recipes_map.get("suhoor-dalia-eggs-dahi")
-    iftar = recipes_map.get("iftar-1-date-chana-tikka")
+    is_veg = prefs.vegetarian if prefs else False
+    restrictions = list(patient.dietary_restrictions or [])
+    suhoor_candidates = [
+        r for r in recipes_map.values()
+        if r.slot in ("suhoor", "breakfast") and recipe_allowed_for_patient(r, restrictions, is_veg=is_veg)
+    ]
+    iftar_candidates = [
+        r for r in recipes_map.values()
+        if r.slot in ("iftar", "dinner", "snack") and recipe_allowed_for_patient(r, restrictions, is_veg=is_veg)
+    ]
+    suhoor = next((r for r in suhoor_candidates if r.slot == "suhoor"), suhoor_candidates[0] if suhoor_candidates else None)
+    iftar = next((r for r in iftar_candidates if r.slot == "iftar"), iftar_candidates[0] if iftar_candidates else None)
 
     findings = [
         SubAgentFinding(
@@ -902,15 +950,65 @@ def run_mover_agent(
     )
 
     cgm_pts, _, _ = resolve_single_device_cgm_points(readings)
-    latest_val = cgm_pts[-1].glucose_mg_dl if cgm_pts else None
+    ordered_pts = sorted(readings, key=lambda r: r.recorded_at)
+    latest_val = ordered_pts[-1].glucose_mg_dl if ordered_pts else (cgm_pts[-1].glucose_mg_dl if cgm_pts else None)
 
+    is_senior = (patient.age is not None and patient.age >= 60)
+    is_high_now = latest_val is not None and latest_val >= 250.0
     safety_note = (
         "Check your sugar before brisk exercise: if below 100 mg/dL, have a small 15g snack first; carry fast sugar if you take insulin or Gliclazide."
         if uses_hypo_med
         else "Keep water nearby and wear comfortable, supportive footwear to protect your feet."
     )
-    if latest_val is not None and latest_val >= 250.0:
-        safety_note = f"Your latest reading is {round(latest_val)} mg/dL (>=250): stick to gentle hydration and light movement until sugar settles."
+    if is_high_now:
+        safety_note = f"Your latest reading is {round(latest_val)} mg/dL (>=250): stick to gentle hydration and seated mobility/stretching until sugar settles."
+
+    # Dynamically personalized guided routines (replaces frontend hardcoded ROUTINES)
+    recommended_routines = [
+        {
+            "id": "walk",
+            "title": "Gentle Joint-Friendly Walk" if is_senior else "Post-Meal Brisk Walk",
+            "activity_type": "post_meal_walk",
+            "duration_min": 12 if is_senior else 15,
+            "intensity": "low" if is_senior else "moderate",
+            "subtitle": (
+                f"Tailored for {patient.diabetes_type}" + (f" (age {patient.age})" if patient.age else "") + " — start 15–30 min after eating."
+            ),
+            "steps": [
+                {"name": "Easy warm-up pace", "sets": 1, "detail": "3 min relaxed walking"},
+                {"name": "Steady stride" if is_senior else "Brisk steady stride", "sets": 2, "detail": "4–5 min each set, comfortable breathing"},
+                {"name": "Cool-down & calf stretch", "sets": 1, "detail": "2 min slow walk"},
+            ],
+        },
+        {
+            "id": "strength",
+            "title": "Chair-Supported Strength" if is_senior else "Home Strength Circuit",
+            "activity_type": "strength_circuit",
+            "duration_min": 15 if is_senior else 20,
+            "intensity": "low" if is_senior else "moderate",
+            "subtitle": "Builds muscle insulin sensitivity with safe resistance moves (ADA 2025: 2+ days/week).",
+            "steps": [
+                {"name": "Chair sit-to-stands" if is_senior else "Chair or bodyweight squats", "sets": 3, "detail": "8–12 slow controlled reps"},
+                {"name": "Wall push-ups", "sets": 3, "detail": "8–12 controlled reps"},
+                {"name": "Seated knee lifts & heel raises" if is_senior else "Standing marching + heel raises", "sets": 2, "detail": "45 sec continuous"},
+            ],
+        },
+        {
+            "id": "stretch",
+            "title": "Gentle Seated Mobility & Stretch",
+            "activity_type": "gentle_stretch",
+            "duration_min": 10,
+            "intensity": "low",
+            "subtitle": "Recommended first when sugar >= 250 mg/dL, feeling fatigued, or recovering.",
+            "steps": [
+                {"name": "Seated shoulder & neck rolls", "sets": 2, "detail": "60 sec slow breathing"},
+                {"name": "Seated ankle circles & gentle reach", "sets": 2, "detail": "60 sec each side"},
+                {"name": "Deep diaphragmatic breathing", "sets": 1, "detail": "2 min calm recovery"},
+            ],
+        },
+    ]
+    if is_high_now:
+        recommended_routines = [recommended_routines[2], recommended_routines[0], recommended_routines[1]]
 
     weekly_plan = [
         {"day": "Mon", "title": "25 min brisk walk + 15 min post-dinner stroll", "kind": "aerobic", "minutes": 40},
@@ -953,6 +1051,7 @@ def run_mover_agent(
                 "target_resistance": 2,
                 "active_days": active_days,
                 "safety_note": safety_note,
+                "recommended_routines": recommended_routines,
                 "weekly_plan": weekly_plan,
                 "recent_logs": [
                     {

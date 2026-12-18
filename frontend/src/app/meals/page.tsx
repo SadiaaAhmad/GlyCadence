@@ -3,9 +3,10 @@
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { ChefHat, Clock, Plus, Search, Utensils } from "lucide-react";
+import { VerificationPanel } from "@/components/ui/VerificationPanel";
 import { usePatientContext } from "@/components/providers/PatientProvider";
 import { apiClient } from "@/services/api";
-import type { MealPlanResponse, MealResponseItem, RecipeOut } from "@/types/glycadence";
+import type { MealPlanResponse, MealResponseItem, RagVerification, RecipeOut } from "@/types/glycadence";
 
 export default function MealsPage() {
   const { activePatientId } = usePatientContext();
@@ -43,6 +44,7 @@ export default function MealsPage() {
     };
     suitability_verdict: string;
     steps: string[];
+    verification?: RagVerification;
   } | null>(null);
 
   const loadMeals = useCallback(async () => {
@@ -142,6 +144,7 @@ export default function MealsPage() {
       {/* TAB 1: My Daily Timing Plan */}
       {tab === "plan" && (
         <div className="space-y-5">
+          <VerificationPanel verification={plan?.verification} />
           {(plan?.slots ?? []).map((slot) => (
             <section key={slot.slot} className="gc-card p-5 space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
@@ -352,6 +355,7 @@ export default function MealsPage() {
                   ))}
                 </ol>
               </div>
+              <VerificationPanel verification={chefResult.verification} compact />
             </div>
           )}
         </div>

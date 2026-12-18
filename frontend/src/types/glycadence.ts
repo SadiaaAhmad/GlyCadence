@@ -178,6 +178,32 @@ export interface MealDetailOut {
   confidence_label?: string;
 }
 
+export interface RagCitation {
+  citation_id: string;
+  chunk_key: string;
+  scope: "global" | "patient";
+  category: string;
+  source_id: string;
+  source_title: string;
+  organization: string;
+  source_url: string;
+  source_date: string;
+  snippet: string;
+  dense_score: number;
+  bm25_score: number;
+  final_score: number;
+}
+
+export interface RagVerification {
+  verification_status: "verified" | "partially_grounded" | "needs_doctor_review";
+  status_label: string;
+  reliability_score_pct: number;
+  flags: string[];
+  disclaimer: string;
+  citations: RagCitation[];
+  voice_walkthrough: string;
+}
+
 export interface MealPlanResponse {
   patient_id: string;
   slots: {
@@ -186,6 +212,7 @@ export interface MealPlanResponse {
     reason_chip: string;
     recommended_recipes: RecipeOut[];
   }[];
+  verification?: RagVerification;
 }
 
 export interface ChatSessionOut {
@@ -266,6 +293,7 @@ export interface MedicinesSummaryResponse {
     disclaimer: string;
   }[];
   safety_disclaimer?: string;
+  verification?: RagVerification;
 }
 
 export interface WellbeingSummaryResponse {

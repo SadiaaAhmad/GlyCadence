@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertCircle, CheckCircle2, Clock, MessageCircleHeart, Pill, Plus, ShieldAlert } from "lucide-react";
 import { BackToMoreButton } from "@/components/ui/BackToMoreButton";
+import { VerificationPanel } from "@/components/ui/VerificationPanel";
 import { usePatientContext } from "@/components/providers/PatientProvider";
 import { apiClient } from "@/services/api";
 import type { MedicinesSummaryResponse } from "@/types/glycadence";
@@ -201,6 +202,7 @@ export default function MedicinesPage() {
                 "Discuss with and get a prescription from your doctor before starting or changing any medicine."}
             </span>
           </div>
+          <VerificationPanel verification={data?.verification} compact />
         </section>
       )}
 

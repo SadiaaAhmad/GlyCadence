@@ -9,17 +9,23 @@ import {
   ChevronRight,
   Loader2,
   MessageSquarePlus,
+  Mic,
+  MicOff,
   Moon,
   Phone,
   Search,
   Send,
   ShieldCheck,
   Sparkles,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import { usePatientContext } from "@/components/providers/PatientProvider";
+import { VerificationPanel } from "@/components/ui/VerificationPanel";
+import { useVoiceAssistant } from "@/hooks/useVoiceAssistant";
 import { apiClient } from "@/services/api";
-import type { ChatMessageOut, ChatSessionOut, ChatTurnResponse } from "@/types/glycadence";
+import type { ChatMessageOut, ChatSessionOut, ChatTurnResponse, RagVerification } from "@/types/glycadence";
 
 const SUGGESTED_CHIPS = [
   "Which lunches kept my sugar steady?",
@@ -52,7 +58,19 @@ function AskCadieContent() {
   const [showSheet, setShowSheet] = useState(false);
   const [forClinicians, setForClinicians] = useState(false);
   const [sessionsLoaded, setSessionsLoaded] = useState(false);
+  const [voiceMode, setVoiceMode] = useState(false);
   const autoSentRef = React.useRef(false);
+  const {
+    micSupported,
+    ttsSupported,
+    listening,
+    speaking,
+    liveTranscript,
+    startListening,
+    stopListening,
+    speak,
+    stopSpeaking,
+  } = useVoiceAssistant();
 
   const loadSessions = useCallback(async () => {
     if (!activePatientId) return;
@@ -99,6 +117,9 @@ function AskCadieContent() {
         const turn = await apiClient.sendChatMessage(activePatientId, sid, text.trim(), "auto");
         setLastTurnMeta(turn);
         setMessages((prev) => [...prev, turn.patient_message, turn.cadie_message]);
+        if (voiceMode && turn.cadie_message?.content) {
+          speak(turn.cadie_message.content);
+        }
         void loadSessions();
       } catch (err) {
         setChatError(err instanceof Error ? err.message : "Could not reach Cadie right now.");
@@ -106,7 +127,7 @@ function AskCadieContent() {
         setSending(false);
       }
     },
-    [activePatientId, activeSessionId, sessions, sending, loadSessions]
+    [activePatientId, activeSessionId, sessions, sending, loadSessions, voiceMode, speak]
   );
 
   useEffect(() => {
@@ -309,24 +330,40 @@ function AskCadieContent() {
                         );
                       }
 
+                      if (ctype === "verification_card") {
+                        return <VerificationPanel key={idx} verification={card as unknown as RagVerification} compact />;
+                      }
+
                       return null;
                     })}
 
-                    {/* Plain-English Safety & Behind-This-Answer Row */}
+                    {/* Plain-English Safety, Voice Read-Aloud & Behind-This-Answer Row */}
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--border-clay)]/70 text-[11px] text-[var(--text-muted)]">
                       <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
                         <ShieldCheck className="h-3.5 w-3.5" />
-                        Checked by Safety Check
+                        Checked by RAG &amp; Safety Gate
                       </span>
-                      {lastTurnMeta && lastTurnMeta.cadie_message.id === m.id && (
-                        <button
-                          type="button"
-                          onClick={() => setShowSheet(true)}
-                          className="font-semibold text-[#FF4D4D] hover:underline"
-                        >
-                          Behind this answer
-                        </button>
-                      )}
+                      <div className="flex items-center gap-3">
+                        {ttsSupported && (
+                          <button
+                            type="button"
+                            onClick={() => (speaking ? stopSpeaking() : speak(m.content))}
+                            className="inline-flex items-center gap-1 font-semibold text-[var(--text-main)] hover:text-[#EF4444]"
+                          >
+                            {speaking ? <VolumeX className="h-3.5 w-3.5 text-[#EF4444]" /> : <Volume2 className="h-3.5 w-3.5 text-[#EF4444]" />}
+                            {speaking ? "Stop" : "Listen"}
+                          </button>
+                        )}
+                        {lastTurnMeta && lastTurnMeta.cadie_message.id === m.id && (
+                          <button
+                            type="button"
+                            onClick={() => setShowSheet(true)}
+                            className="font-semibold text-[#FF4D4D] hover:underline"
+                          >
+                            Behind this answer
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -362,14 +399,63 @@ function AskCadieContent() {
             {chatError}
           </div>
         )}
+        {listening && (
+          <div className="mt-2 flex items-center gap-2 rounded-xl border border-[#EF4444]/40 bg-[#EF4444]/10 px-3 py-2 text-xs font-semibold text-[#EF4444]">
+            <Mic className="h-3.5 w-3.5 animate-pulse" />
+            <span>Listening… {liveTranscript || "Speak your question now"}</span>
+          </div>
+        )}
         <form onSubmit={handleSubmit} className="mt-4 pt-3 border-t border-[var(--border-clay)] flex items-center gap-2">
+          {micSupported && (
+            <button
+              type="button"
+              disabled={sending}
+              onClick={() => {
+                if (listening) {
+                  stopListening();
+                } else {
+                  startListening((spokenText) => {
+                    setVoiceMode(true);
+                    void sendMessageText(spokenText);
+                  });
+                }
+              }}
+              aria-label={listening ? "Stop microphone" : "Speak to Cadie"}
+              title="Voice Chat (Microphone)"
+              className={`inline-flex items-center justify-center rounded-[14px] h-10 w-11 border transition ${
+                listening
+                  ? "border-[#EF4444] bg-[#EF4444] text-white animate-pulse"
+                  : "border-[var(--border-clay)] bg-[var(--bg-page)] text-[var(--text-main)] hover:border-[#EF4444]"
+              }`}
+            >
+              {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+            </button>
+          )}
           <input
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Ask Cadie a question or share a food preference..."
+            placeholder="Ask Cadie by typing or tap the mic to talk..."
             className="flex-1 rounded-[14px] border border-[var(--border-clay)] bg-[var(--bg-page)] px-4 py-2.5 text-sm focus:border-[#FF4D4D] focus:outline-none"
           />
+          {ttsSupported && (
+            <button
+              type="button"
+              onClick={() => {
+                if (speaking) stopSpeaking();
+                setVoiceMode((v) => !v);
+              }}
+              title="Auto-speak replies in voice chat"
+              className={`inline-flex items-center gap-1 rounded-[14px] px-3 h-10 text-xs font-semibold border transition ${
+                voiceMode
+                  ? "border-[#239B62] bg-[#239B62]/15 text-[#239B62]"
+                  : "border-[var(--border-clay)] bg-[var(--bg-page)] text-[var(--text-muted)]"
+              }`}
+            >
+              <Volume2 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">{voiceMode ? "Voice On" : "Voice"}</span>
+            </button>
+          )}
           <button
             type="submit"
             disabled={sending}
