@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import logging
+import threading
 import uuid
 
 from sqlalchemy import delete, select
@@ -28,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 _TABLE_READY = False
 _GLOBAL_INDEXED = False
+_INDEX_LOCK = threading.Lock()
 
 
 def ensure_rag_table(db: Session) -> None:
@@ -251,34 +253,36 @@ def sync_patient_rag_index(db: Session, patient: Patient) -> int:
             )
         )
 
-    # Replace only this patient's chunks cleanly
-    db.execute(delete(RagChunk).where(RagChunk.scope == "patient", RagChunk.patient_id == patient.id))
-    count = 0
-    for suffix, cat, title, body in patient_docs:
-        ckey = f"patient:{patient.id}:{suffix}"
-        vec, emb_model = embed_text(f"{title}. {body}", allow_remote=False)
-        tf = compute_token_freqs(f"{title} {body}")
-        db.add(
-            RagChunk(
-                id=uuid.uuid4(),
-                chunk_key=ckey,
-                scope="patient",
-                patient_id=patient.id,
-                category=cat,
-                source_id=f"patient-record-{suffix}",
-                source_title=title,
-                organization="Patient Personal Record (Private)",
-                source_url="",
-                source_date=now_utc.date().isoformat(),
-                content=body,
-                token_freqs=tf,
-                embedding=vec,
-                embedding_model=emb_model,
-                metadata_json={"diabetes_type": patient.diabetes_type, "restrictions": restrictions},
-                updated_at=now_utc,
+    # Replace only this patient's chunks cleanly under a lock to prevent concurrent tab UniqueViolation
+    with _INDEX_LOCK:
+        db.execute(delete(RagChunk).where(RagChunk.scope == "patient", RagChunk.patient_id == patient.id))
+        db.flush()
+        count = 0
+        for suffix, cat, title, body in patient_docs:
+            ckey = f"patient:{patient.id}:{suffix}"
+            vec, emb_model = embed_text(f"{title}. {body}", allow_remote=False)
+            tf = compute_token_freqs(f"{title} {body}")
+            db.add(
+                RagChunk(
+                    id=uuid.uuid4(),
+                    chunk_key=ckey,
+                    scope="patient",
+                    patient_id=patient.id,
+                    category=cat,
+                    source_id=f"patient-record-{suffix}",
+                    source_title=title,
+                    organization="Patient Personal Record (Private)",
+                    source_url="",
+                    source_date=now_utc.date().isoformat(),
+                    content=body,
+                    token_freqs=tf,
+                    embedding=vec,
+                    embedding_model=emb_model,
+                    metadata_json={"diabetes_type": patient.diabetes_type, "restrictions": restrictions},
+                    updated_at=now_utc,
+                )
             )
-        )
-        count += 1
+            count += 1
 
-    db.commit()
+        db.commit()
     return count

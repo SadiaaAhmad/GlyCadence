@@ -31,6 +31,7 @@ class _GlyCadenceAppState extends State<GlyCadenceApp> {
   bool _dark = true;
   int _tabIndex = 0;
   String _patientName = 'Patient';
+  List<Map<String, dynamic>> _patients = [];
 
   @override
   void initState() {
@@ -58,7 +59,10 @@ class _GlyCadenceAppState extends State<GlyCadenceApp> {
         );
         await _api.setActivePatientId(match['id'].toString());
         if (mounted) {
-          setState(() => _patientName = (match['display_name'] ?? 'Patient').toString());
+          setState(() {
+            _patients = pts;
+            _patientName = (match['display_name'] ?? 'Patient').toString();
+          });
         }
         await NotificationService.instance.scheduleDailyCareReminders();
       }
@@ -135,6 +139,29 @@ class _GlyCadenceAppState extends State<GlyCadenceApp> {
                       ],
                     ),
                     actions: [
+                      if (_patients.length > 1)
+                        PopupMenuButton<String>(
+                          tooltip: 'Switch Patient Profile',
+                          icon: const Icon(Icons.switch_account_outlined),
+                          onSelected: (pid) async {
+                            final chosen = _patients.firstWhere((p) => p['id'].toString() == pid, orElse: () => _patients.first);
+                            await _api.setActivePatientId(pid);
+                            if (mounted) {
+                              setState(() => _patientName = (chosen['display_name'] ?? 'Patient').toString());
+                            }
+                          },
+                          itemBuilder: (_) => _patients
+                              .map((p) => PopupMenuItem<String>(
+                                    value: p['id'].toString(),
+                                    child: Text(
+                                      (p['display_name'] ?? 'Patient').toString(),
+                                      style: TextStyle(
+                                        fontWeight: p['id'].toString() == _api.activePatientId ? FontWeight.w800 : FontWeight.normal,
+                                      ),
+                                    ),
+                                  ))
+                              .toList(),
+                        ),
                       IconButton(
                         icon: Icon(_dark ? Icons.light_mode : Icons.dark_mode),
                         onPressed: () => setState(() => _dark = !_dark),
@@ -142,6 +169,7 @@ class _GlyCadenceAppState extends State<GlyCadenceApp> {
                     ],
                   ),
                   body: IndexedStack(
+                    key: ValueKey(_api.activePatientId),
                     index: _tabIndex,
                     children: [
                       TodayScreen(api: _api, patientId: _api.activePatientId!, patientName: _patientName),

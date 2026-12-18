@@ -138,13 +138,13 @@ class _AskCadieScreenState extends State<AskCadieScreen> {
         Expanded(
           child: _messages.isEmpty
               ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(20),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Image.asset('assets/images/glycadence-logo.png', height: 64),
-                        const SizedBox(height: 12),
+                        Image.asset('assets/images/glycadence-logo.png', height: 56),
+                        const SizedBox(height: 10),
                         const Text('Tap the mic or type a question', style: TextStyle(fontWeight: FontWeight.w700)),
                         const SizedBox(height: 8),
                         Wrap(

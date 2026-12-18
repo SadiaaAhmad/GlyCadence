@@ -47,6 +47,10 @@ class _MealsScreenState extends State<MealsScreen> {
     try {
       final p = await widget.api.getMealPlan(widget.patientId);
       if (mounted) setState(() => _plan = p);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not load meal plan: $e')));
+      }
     } finally {
       if (mounted) setState(() => _loadingPlan = false);
     }
