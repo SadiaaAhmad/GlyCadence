@@ -3,7 +3,6 @@ import '../services/api_client.dart';
 import '../services/voice_service.dart';
 import '../theme.dart';
 import '../widgets/ui_states.dart';
-import '../widgets/verification_card.dart';
 
 class MealsScreen extends StatefulWidget {
   final GlyApiClient api;
@@ -57,7 +56,7 @@ class _MealsScreenState extends State<MealsScreen> {
     try {
       final p = await widget.api.getMealPlan(widget.patientId);
       if (mounted) setState(() => _plan = p);
-    } catch (e) {
+    } catch (_) {
       if (mounted) setState(() => _planError = 'Could not load your meal plan.');
     } finally {
       if (mounted) setState(() => _loadingPlan = false);
@@ -103,9 +102,92 @@ class _MealsScreenState extends State<MealsScreen> {
     }
   }
 
+  Widget _mealThumb(String? url) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(10),
+      child: (url != null && url.isNotEmpty)
+          ? Image.network(
+              url,
+              width: 56,
+              height: 56,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => Container(
+                width: 56,
+                height: 56,
+                color: GlyTheme.coral.withValues(alpha: 0.12),
+                child: const Icon(Icons.restaurant, color: GlyTheme.coral, size: 22),
+              ),
+            )
+          : Container(
+              width: 56,
+              height: 56,
+              color: GlyTheme.coral.withValues(alpha: 0.12),
+              child: const Icon(Icons.restaurant, color: GlyTheme.coral, size: 22),
+            ),
+    );
+  }
+
+  void _showRecipeSheet(Map<String, dynamic> rec) {
+    final nut = (rec['nutrition'] as Map<String, dynamic>?) ?? {};
+    final steps = (rec['steps'] as List<dynamic>? ?? []).cast<String>();
+    final img = rec['image_url']?.toString();
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (img != null && img.isNotEmpty) ...[
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: Image.network(
+                    img,
+                    height: 170,
+                    width: double.infinity,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+              Text((rec['name'] ?? '').toString(), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 4),
+              Text(
+                '${nut['carbs_g']}g carbs · ${nut['sugar_g']}g sugar · ${nut['fibre_g']}g fibre · ${nut['protein_g']}g protein · ${nut['kcal']} kcal',
+                style: const TextStyle(fontSize: 12.5, color: GlyTheme.coral, fontWeight: FontWeight.w600),
+              ),
+              if ((rec['guidance_note'] ?? '').toString().isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text((rec['guidance_note'] ?? '').toString(), style: const TextStyle(fontSize: 13)),
+              ],
+              if (steps.isNotEmpty) ...[
+                const Divider(height: 18),
+                const Text('Quick Steps', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                const SizedBox(height: 6),
+                ...steps.asMap().entries.map(
+                      (e) => Padding(
+                        padding: const EdgeInsets.only(bottom: 5),
+                        child: Text('${e.key + 1}. ${e.value}', style: const TextStyle(fontSize: 13)),
+                      ),
+                    ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final allSlots = ((_plan?['slots'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
+    final glucoseAnalysis = (_plan?['glucose_analysis'] ?? '').toString();
     final q = _searchQuery.trim().toLowerCase();
     final filteredSlots = allSlots.where((sl) {
       final slotName = (sl['slot'] ?? '').toString().toLowerCase();
@@ -131,7 +213,7 @@ class _MealsScreenState extends State<MealsScreen> {
           Expanded(
             child: TabBarView(
               children: [
-                // Tab 1: Searchable & Filterable Meal Plan
+                // Tab 1: Personalized Meal Plan based on Glucose Track
                 if (_loadingPlan)
                   const Center(child: CircularProgressIndicator(color: GlyTheme.coral))
                 else if (_planError != null)
@@ -147,14 +229,35 @@ class _MealsScreenState extends State<MealsScreen> {
                     onRefresh: _loadPlan,
                     color: GlyTheme.coral,
                     child: ListView(
-                      padding: const EdgeInsets.all(16),
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
                       children: [
-                        // Search Bar with Clear
+                        if (glucoseAnalysis.isNotEmpty) ...[
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: GlyTheme.emerald.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.insights, color: GlyTheme.emerald, size: 18),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    glucoseAnalysis,
+                                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                        ],
                         TextField(
                           controller: _searchCtrl,
                           onChanged: (v) => setState(() => _searchQuery = v),
                           decoration: InputDecoration(
-                            hintText: 'Search meals (e.g. oats, daal, eggs)...',
+                            hintText: 'Search meals...',
                             prefixIcon: const Icon(Icons.search, size: 20),
                             suffixIcon: _searchQuery.isNotEmpty
                                 ? IconButton(
@@ -168,7 +271,6 @@ class _MealsScreenState extends State<MealsScreen> {
                           ),
                         ),
                         const SizedBox(height: 10),
-                        // Slot Filter Chips
                         SingleChildScrollView(
                           scrollDirection: Axis.horizontal,
                           child: Row(
@@ -185,12 +287,7 @@ class _MealsScreenState extends State<MealsScreen> {
                             }).toList(),
                           ),
                         ),
-                        const SizedBox(height: 10),
-                        VerificationCard(
-                          verification: _plan?['verification'] as Map<String, dynamic>?,
-                          voice: widget.voice,
-                        ),
-                        const SizedBox(height: 10),
+                        const SizedBox(height: 12),
                         if (filteredSlots.isEmpty)
                           GlyStateView(
                             icon: Icons.search_off,
@@ -231,19 +328,22 @@ class _MealsScreenState extends State<MealsScreen> {
                                         ],
                                       ),
                                       const SizedBox(height: 4),
-                                      Text((sl['reason_chip'] ?? '').toString(), style: const TextStyle(fontSize: 12.5)),
+                                      Text((sl['reason_chip'] ?? '').toString(), style: const TextStyle(fontSize: 12)),
                                       const Divider(height: 16),
                                       ...recs.take(3).map((rec) {
                                         final nut = (rec['nutrition'] as Map<String, dynamic>?) ?? {};
                                         return ListTile(
                                           dense: true,
-                                          contentPadding: EdgeInsets.zero,
+                                          contentPadding: const EdgeInsets.symmetric(vertical: 2),
+                                          leading: _mealThumb(rec['image_url']?.toString()),
                                           title: Text((rec['name'] ?? '').toString(),
                                               style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
                                           subtitle: Text(
                                             '${nut['carbs_g']}g carbs · ${nut['sugar_g']}g sugar · ${nut['fibre_g']}g fibre',
                                             style: const TextStyle(fontSize: 11.5),
                                           ),
+                                          trailing: const Icon(Icons.chevron_right, size: 18),
+                                          onTap: () => _showRecipeSheet(rec),
                                         );
                                       }),
                                     ],
@@ -258,11 +358,11 @@ class _MealsScreenState extends State<MealsScreen> {
 
                 // Tab 2: Strict Kitchen Chef
                 ListView(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
                   children: [
                     const Text('Kitchen Chef', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
                     const SizedBox(height: 4),
-                    Text('Uses only the ingredients you have on hand.', style: Theme.of(context).textTheme.bodySmall),
+                    Text('Uses only the ingredients you type.', style: Theme.of(context).textTheme.bodySmall),
                     const SizedBox(height: 14),
                     TextField(
                       controller: _ingCtrl,
@@ -304,7 +404,7 @@ class _MealsScreenState extends State<MealsScreen> {
                               Builder(builder: (_) {
                                 final n = (_chefResult!['nutrition'] as Map<String, dynamic>?) ?? {};
                                 return Text(
-                                  'Carbs ${n['carbs_g']}g · Sugar ${n['sugar_g']}g · Fibre ${n['fibre_g']}g · Protein ${n['protein_g']}g · ${n['calories_kcal']} kcal',
+                                  'Carbs ${n['carbs_g']}g · Sugar ${n['sugar_g']}g · Fibre ${n['fibre_g']}g · ${n['calories_kcal']} kcal',
                                   style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: GlyTheme.coral),
                                 );
                               }),
@@ -319,22 +419,17 @@ class _MealsScreenState extends State<MealsScreen> {
                           ),
                         ),
                       ),
-                      const SizedBox(height: 8),
-                      VerificationCard(
-                        verification: _chefResult!['verification'] as Map<String, dynamic>?,
-                        voice: widget.voice,
-                      ),
                     ],
                   ],
                 ),
 
                 // Tab 3: Log Meal
                 ListView(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
                   children: [
                     const Text('Log a Meal', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
                     const SizedBox(height: 4),
-                    Text('Track what you ate to personalize future plans.', style: Theme.of(context).textTheme.bodySmall),
+                    Text('Helps personalize your meal plan.', style: Theme.of(context).textTheme.bodySmall),
                     const SizedBox(height: 14),
                     TextField(
                       controller: _logDescCtrl,

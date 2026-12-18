@@ -347,31 +347,39 @@ class _TodayScreenState extends State<TodayScreen> {
 
           const SizedBox(height: 14),
 
-          // Quick Actions Row
+          // Quick Actions
+          SizedBox(
+            width: double.infinity,
+            height: 46,
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(backgroundColor: GlyTheme.coral, foregroundColor: Colors.white),
+              onPressed: _openCheckInSheet,
+              icon: const Icon(Icons.add_circle_outline, size: 19),
+              label: const Text('Log Sugar', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
+            ),
+          ),
+          const SizedBox(height: 8),
           Row(
             children: [
               Expanded(
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(backgroundColor: GlyTheme.coral, foregroundColor: Colors.white),
-                  onPressed: _openCheckInSheet,
-                  icon: const Icon(Icons.add_circle_outline, size: 18),
-                  label: const Text('Log Sugar', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                child: SizedBox(
+                  height: 42,
+                  child: OutlinedButton.icon(
+                    onPressed: () => widget.onNavigateTab?.call(1),
+                    icon: const Icon(Icons.mic_none, size: 18),
+                    label: const Text('Ask Cadie', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: () => widget.onNavigateTab?.call(1),
-                  icon: const Icon(Icons.mic_none, size: 18),
-                  label: const Text('Ask Cadie', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: () => widget.onNavigateTab?.call(2),
-                  icon: const Icon(Icons.restaurant_outlined, size: 18),
-                  label: const Text('Meals', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                child: SizedBox(
+                  height: 42,
+                  child: OutlinedButton.icon(
+                    onPressed: () => widget.onNavigateTab?.call(2),
+                    icon: const Icon(Icons.restaurant_outlined, size: 18),
+                    label: const Text('Meals', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                  ),
                 ),
               ),
             ],

@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import '../services/api_client.dart';
 import '../services/voice_service.dart';
 import '../theme.dart';
-import '../widgets/verification_card.dart';
 
 class AskCadieScreen extends StatefulWidget {
   final GlyApiClient api;
@@ -181,11 +180,6 @@ class _AskCadieScreenState extends State<AskCadieScreen> {
                   itemBuilder: (context, idx) {
                     final m = _messages[idx];
                     final isPatient = m['role'] == 'patient';
-                    final cards = (m['cards'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
-                    final verCard = cards.cast<Map<String, dynamic>?>().firstWhere(
-                          (c) => c?['type'] == 'verification_card',
-                          orElse: () => null,
-                        );
                     return Align(
                       alignment: isPatient ? Alignment.centerRight : Alignment.centerLeft,
                       child: Container(
@@ -226,8 +220,6 @@ class _AskCadieScreenState extends State<AskCadieScreen> {
                                 ],
                               ),
                             ),
-                            if (!isPatient && verCard != null)
-                              VerificationCard(verification: verCard, voice: widget.voice),
                           ],
                         ),
                       ),

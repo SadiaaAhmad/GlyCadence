@@ -777,6 +777,12 @@ def run_roza_guide_agent(
     recipes_map = ensure_food_and_recipe_catalog(db)
     is_veg = prefs.vegetarian if prefs else False
     restrictions = list(patient.dietary_restrictions or [])
+    recent_vals = [float(p.glucose_mg_dl) for p in pts_all[-14:]]
+    latest_v = recent_vals[-1] if recent_vals else None
+    avg_v = (sum(recent_vals) / len(recent_vals)) if recent_vals else None
+    has_highs = (latest_v is not None and latest_v >= 180) or (avg_v is not None and avg_v >= 155)
+    has_lows = hypo_days > 0 or uses_insulin or uses_sulfo
+
     suhoor_candidates = [
         r for r in recipes_map.values()
         if r.slot in ("suhoor", "breakfast") and recipe_allowed_for_patient(r, restrictions, is_veg=is_veg)
@@ -785,8 +791,42 @@ def run_roza_guide_agent(
         r for r in recipes_map.values()
         if r.slot in ("iftar", "dinner", "snack") and recipe_allowed_for_patient(r, restrictions, is_veg=is_veg)
     ]
-    suhoor = next((r for r in suhoor_candidates if r.slot == "suhoor"), suhoor_candidates[0] if suhoor_candidates else None)
-    iftar = next((r for r in iftar_candidates if r.slot == "iftar"), iftar_candidates[0] if iftar_candidates else None)
+
+    def _score_fasting(r: Recipe) -> float:
+        tags = {t.lower() for t in (r.tags or [])}
+        score = 0.0
+        if r.slot in ("suhoor", "iftar"):
+            score -= 5.0
+        if has_highs:
+            if "low_gl" in tags or "high_fibre" in tags:
+                score -= 4.0
+        elif has_lows:
+            if "high_protein" in tags or "steady" in tags:
+                score -= 4.0
+        if prefs and prefs.budget_tier == "low" and r.cost_tier == "low":
+            score -= 2.0
+        return score
+
+    suhoor_candidates.sort(key=_score_fasting)
+    iftar_candidates.sort(key=_score_fasting)
+    suhoor = suhoor_candidates[0] if suhoor_candidates else None
+    iftar = iftar_candidates[0] if iftar_candidates else None
+
+    if recent_vals:
+        glucose_summary = f"Based on your recent avg {round(avg_v)} mg/dL (latest {round(latest_v)} mg/dL)"
+    else:
+        glucose_summary = f"Based on your {patient.diabetes_type.upper()} profile"
+
+    suhoor_why = (
+        "Slow-release protein & fibre for steady daytime fasting"
+        if has_lows
+        else ("Low-GL Suhoor to prevent morning spikes" if has_highs else "Balanced Suhoor for steady energy")
+    )
+    iftar_why = (
+        "Light, low-GL Iftar to avoid post-sunset spikes"
+        if has_highs
+        else "Gentle hydration + balanced protein & complex carbs"
+    )
 
     findings = [
         SubAgentFinding(
@@ -803,11 +843,16 @@ def run_roza_guide_agent(
             "city": city,
             "risk_tier": idf["risk_tier"],
             "score": idf["score"],
+            "glucose_summary": glucose_summary,
             "break_fast_rules": idf["break_fast_rules"],
             "suhoor_recipe_id": str(suhoor.id) if suhoor else None,
             "suhoor_name": suhoor.name if suhoor else "Suhoor dalia + eggs",
+            "suhoor_image_url": suhoor.image_url if suhoor else None,
+            "suhoor_why": suhoor_why,
             "iftar_recipe_id": str(iftar.id) if iftar else None,
             "iftar_name": iftar.name if iftar else "1 date + chana chaat + chicken tikka",
+            "iftar_image_url": iftar.image_url if iftar else None,
+            "iftar_why": iftar_why,
             "check_times": ["Mid-day", "Pre-Iftar", "2 hours post-Iftar"],
         }
     ]

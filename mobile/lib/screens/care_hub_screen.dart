@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
 import '../services/api_client.dart';
 import '../services/notification_service.dart';
 import '../services/voice_service.dart';
 import '../theme.dart';
 import '../widgets/ui_states.dart';
-import '../widgets/verification_card.dart';
 
 class CareHubScreen extends StatelessWidget {
   final GlyApiClient api;
@@ -245,56 +247,59 @@ class _MedicinesPageState extends State<_MedicinesPage> {
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator(color: GlyTheme.coral))
-          : ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                ...recs.map((r) => Card(
-                      margin: const EdgeInsets.only(bottom: 10),
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text((r['title'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.w800)),
-                            const SizedBox(height: 4),
-                            Text('Discuss: ${r['option_class']}', style: const TextStyle(color: GlyTheme.coral, fontWeight: FontWeight.w600, fontSize: 12.5)),
-                            const SizedBox(height: 4),
-                            Text((r['why'] ?? '').toString(), style: const TextStyle(fontSize: 12.5)),
-                          ],
-                        ),
-                      ),
-                    )),
-                VerificationCard(verification: _data?['verification'] as Map<String, dynamic>?, voice: widget.voice),
-                const SizedBox(height: 12),
-                ...meds.map((m) => Card(
-                      margin: const EdgeInsets.only(bottom: 10),
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('${m['name']} ${m['dose'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
-                            Text('${m['schedule'] ?? ''} · ${m['drug_class'] ?? ''}', style: Theme.of(context).textTheme.bodySmall),
-                            const SizedBox(height: 6),
-                            Text((m['plain_explanation'] ?? '').toString(), style: const TextStyle(fontSize: 12.5)),
-                            const SizedBox(height: 10),
-                            Wrap(
-                              spacing: 8,
-                              children: ['taken', 'delayed', 'skipped']
-                                  .map((st) => OutlinedButton(
-                                        onPressed: () async {
-                                          await widget.api.logMedicine(widget.patientId, m['id'].toString(), st);
-                                          await _load();
-                                        },
-                                        child: Text(st[0].toUpperCase() + st.substring(1)),
-                                      ))
-                                  .toList(),
+          : SafeArea(
+              top: false,
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 48),
+                children: [
+                  if (recs.isNotEmpty) ...[
+                    ...recs.take(2).map((r) => Card(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          child: Padding(
+                            padding: const EdgeInsets.all(14),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text((r['title'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                                const SizedBox(height: 4),
+                                Text('Discuss: ${r['option_class']}',
+                                    style: const TextStyle(color: GlyTheme.coral, fontWeight: FontWeight.w600, fontSize: 12.5)),
+                              ],
                             ),
-                          ],
+                          ),
+                        )),
+                    const SizedBox(height: 6),
+                  ],
+                  ...meds.map((m) => Card(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('${m['name']} ${m['dose'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                              const SizedBox(height: 2),
+                              Text('${m['schedule'] ?? ''} · ${m['drug_class'] ?? ''}', style: Theme.of(context).textTheme.bodySmall),
+                              const SizedBox(height: 10),
+                              Wrap(
+                                spacing: 8,
+                                children: ['taken', 'delayed', 'skipped']
+                                    .map((st) => OutlinedButton(
+                                          onPressed: () async {
+                                            await widget.api.logMedicine(widget.patientId, m['id'].toString(), st);
+                                            if (context.mounted) showGlyToast(context, 'Marked as $st.', isSuccess: true);
+                                            await _load();
+                                          },
+                                          child: Text(st[0].toUpperCase() + st.substring(1)),
+                                        ))
+                                    .toList(),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                    )),
-              ],
+                      )),
+                ],
+              ),
             ),
     );
   }
@@ -362,8 +367,6 @@ class _WellbeingPageState extends State<_WellbeingPage> {
                       ),
                       child: Text(item['text'].toString(), style: TextStyle(color: isUser ? Colors.white : null)),
                     ),
-                    if (!isUser && item['verification'] != null)
-                      VerificationCard(verification: item['verification'] as Map<String, dynamic>, voice: widget.voice),
                   ],
                 );
               },
@@ -404,6 +407,47 @@ class _RamadanPage extends StatelessWidget {
   final String patientId;
   const _RamadanPage({required this.api, required this.patientId});
 
+  Widget _fastingMealRow(BuildContext context, String label, String name, String why, String? imgUrl) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: (imgUrl != null && imgUrl.isNotEmpty)
+              ? Image.network(
+                  imgUrl,
+                  width: 56,
+                  height: 56,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => Container(
+                    width: 56,
+                    height: 56,
+                    color: GlyTheme.coral.withValues(alpha: 0.12),
+                    child: const Icon(Icons.restaurant, color: GlyTheme.coral, size: 22),
+                  ),
+                )
+              : Container(
+                  width: 56,
+                  height: 56,
+                  color: GlyTheme.coral.withValues(alpha: 0.12),
+                  child: const Icon(Icons.restaurant, color: GlyTheme.coral, size: 22),
+                ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: GlyTheme.coral)),
+              Text(name, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+              if (why.isNotEmpty) Text(why, style: Theme.of(context).textTheme.bodySmall),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -414,33 +458,54 @@ class _RamadanPage extends StatelessWidget {
           if (!snap.hasData) return const Center(child: CircularProgressIndicator(color: GlyTheme.coral));
           final cards = ((snap.data!['roza'] as Map<String, dynamic>?)?['cards'] as List<dynamic>?) ?? [];
           final c = cards.isNotEmpty ? cards.first as Map<String, dynamic> : {};
-          return ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Risk Tier: ${(c['risk_tier'] ?? '').toString().toUpperCase()} (Score: ${c['score']})',
-                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: GlyTheme.coral)),
-                      const SizedBox(height: 10),
-                      Text('Suhoor: ${c['suhoor_name'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w600)),
-                      const SizedBox(height: 4),
-                      Text('Iftar: ${c['iftar_name'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w600)),
-                      const Divider(height: 20),
-                      const Text('Break-the-Fast Rules:', style: TextStyle(fontWeight: FontWeight.w700)),
-                      const SizedBox(height: 6),
-                      ...((c['break_fast_rules'] as List<dynamic>?) ?? []).map((r) => Padding(
-                            padding: const EdgeInsets.only(bottom: 4),
-                            child: Text('• $r', style: const TextStyle(fontSize: 13)),
-                          )),
-                    ],
+          return SafeArea(
+            top: false,
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 48),
+              children: [
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Risk Tier: ${(c['risk_tier'] ?? '').toString().toUpperCase()} (Score: ${c['score']})',
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: GlyTheme.coral),
+                        ),
+                        if ((c['glucose_summary'] ?? '').toString().isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text((c['glucose_summary'] ?? '').toString(), style: Theme.of(context).textTheme.bodySmall),
+                        ],
+                        const Divider(height: 22),
+                        _fastingMealRow(
+                          context,
+                          'SUHOOR',
+                          (c['suhoor_name'] ?? '').toString(),
+                          (c['suhoor_why'] ?? '').toString(),
+                          c['suhoor_image_url']?.toString(),
+                        ),
+                        const SizedBox(height: 14),
+                        _fastingMealRow(
+                          context,
+                          'IFTAR',
+                          (c['iftar_name'] ?? '').toString(),
+                          (c['iftar_why'] ?? '').toString(),
+                          c['iftar_image_url']?.toString(),
+                        ),
+                        const Divider(height: 22),
+                        const Text('Break-the-Fast Rules', style: TextStyle(fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 6),
+                        ...((c['break_fast_rules'] as List<dynamic>?) ?? []).take(3).map((r) => Padding(
+                              padding: const EdgeInsets.only(bottom: 4),
+                              child: Text('• $r', style: const TextStyle(fontSize: 13)),
+                            )),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           );
         },
       ),
@@ -453,53 +518,124 @@ class _VisitReportPage extends StatelessWidget {
   final String patientId;
   const _VisitReportPage({required this.api, required this.patientId});
 
+  Future<void> _exportPdf(BuildContext context, Map<String, dynamic> r) async {
+    final doc = pw.Document();
+    final name = (r['display_name'] ?? 'Patient').toString();
+    final summary = (r['personal_summary'] as List<dynamic>? ?? []).cast<String>();
+    final meds = (r['medications'] as List<dynamic>? ?? []).cast<String>();
+    final qs = (r['questions'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+    final ex = (r['exercise_summary'] as Map<String, dynamic>?) ?? {};
+
+    doc.addPage(
+      pw.MultiPage(
+        pageFormat: PdfPageFormat.a4,
+        build: (_) => [
+          pw.Text('GlyCadence Doctor Visit Report', style: pw.TextStyle(fontSize: 20, fontWeight: pw.FontWeight.bold)),
+          pw.SizedBox(height: 4),
+          pw.Text('Patient: $name'),
+          pw.Divider(),
+          pw.Text('Glucose & Wellbeing Summary', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
+          pw.SizedBox(height: 6),
+          ...summary.map((s) => pw.Bullet(text: s)),
+          if (ex.isNotEmpty) ...[
+            pw.SizedBox(height: 8),
+            pw.Text(
+              'Weekly Exercise: ${ex['weekly_minutes']} / ${ex['target_minutes']} min | Strength: ${ex['resistance_sessions']} / ${ex['resistance_target']}',
+              style: pw.TextStyle(fontWeight: pw.FontWeight.bold),
+            ),
+          ],
+          if (meds.isNotEmpty) ...[
+            pw.SizedBox(height: 12),
+            pw.Text('Active Medicines', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
+            pw.SizedBox(height: 6),
+            ...meds.map((m) => pw.Bullet(text: m)),
+          ],
+          if (qs.isNotEmpty) ...[
+            pw.SizedBox(height: 12),
+            pw.Text('Questions for Your Doctor', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
+            pw.SizedBox(height: 6),
+            ...qs.map((q) => pw.Bullet(text: '${q['question']} (Why: ${q['why']})')),
+          ],
+        ],
+      ),
+    );
+    await Printing.layoutPdf(onLayout: (_) async => doc.save(), name: 'GlyCadence_Visit_Report.pdf');
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Doctor Visit Report')),
-      body: FutureBuilder<Map<String, dynamic>>(
-        future: api.getVisitReport(patientId),
-        builder: (context, snap) {
-          if (!snap.hasData) return const Center(child: CircularProgressIndicator(color: GlyTheme.coral));
-          final r = snap.data!;
-          final summary = (r['personal_summary'] as List<dynamic>? ?? []).cast<String>();
-          final qs = (r['questions'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
-          final ex = (r['exercise_summary'] as Map<String, dynamic>?) ?? {};
-          return ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+    return FutureBuilder<Map<String, dynamic>>(
+      future: api.getVisitReport(patientId),
+      builder: (context, snap) {
+        final r = snap.data;
+        final summary = (r?['personal_summary'] as List<dynamic>? ?? []).cast<String>();
+        final qs = (r?['questions'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+        final ex = (r?['exercise_summary'] as Map<String, dynamic>?) ?? {};
+        return Scaffold(
+          appBar: AppBar(
+            title: const Text('Doctor Visit Report'),
+            actions: [
+              if (r != null)
+                IconButton(
+                  tooltip: 'Generate PDF',
+                  icon: const Icon(Icons.picture_as_pdf_outlined, color: GlyTheme.coral),
+                  onPressed: () => _exportPdf(context, r),
+                ),
+            ],
+          ),
+          body: r == null
+              ? const Center(child: CircularProgressIndicator(color: GlyTheme.coral))
+              : SafeArea(
+                  top: false,
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 48),
                     children: [
-                      const Text('Recent Overview & Wellbeing', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 46,
+                        child: FilledButton.icon(
+                          style: FilledButton.styleFrom(backgroundColor: GlyTheme.coral, foregroundColor: Colors.white),
+                          onPressed: () => _exportPdf(context, r),
+                          icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                          label: const Text('Generate PDF Report', style: TextStyle(fontWeight: FontWeight.w700)),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('Recent Overview', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                              const SizedBox(height: 8),
+                              ...summary.take(4).map((s) => Padding(padding: const EdgeInsets.only(bottom: 6), child: Text('• $s', style: const TextStyle(fontSize: 13)))),
+                              if (ex.isNotEmpty) ...[
+                                const Divider(height: 16),
+                                Text(
+                                  'Exercise: ${ex['weekly_minutes']} / ${ex['target_minutes']} min · Strength ${ex['resistance_sessions']} / ${ex['resistance_target']}',
+                                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      const Text('Questions for Your Doctor', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
                       const SizedBox(height: 8),
-                      ...summary.map((s) => Padding(padding: const EdgeInsets.only(bottom: 6), child: Text('• $s'))),
-                      if (ex.isNotEmpty) ...[
-                        const Divider(height: 16),
-                        Text('Weekly Exercise: ${ex['weekly_minutes']} / ${ex['target_minutes']} min · Strength ${ex['resistance_sessions']} / ${ex['resistance_target']}',
-                            style: const TextStyle(fontWeight: FontWeight.w600)),
-                      ],
+                      ...qs.map((q) => Card(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            child: ListTile(
+                              title: Text((q['question'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+                              subtitle: Text('${q['why']}', style: const TextStyle(fontSize: 12)),
+                            ),
+                          )),
                     ],
                   ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              const Text('Questions to Ask Your Doctor', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
-              const SizedBox(height: 8),
-              ...qs.map((q) => Card(
-                    margin: const EdgeInsets.only(bottom: 8),
-                    child: ListTile(
-                      title: Text((q['question'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
-                      subtitle: Text('Why: ${q['why']}', style: const TextStyle(fontSize: 12)),
-                    ),
-                  )),
-            ],
-          );
-        },
-      ),
+        );
+      },
     );
   }
 }

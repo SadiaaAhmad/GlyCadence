@@ -101,6 +101,7 @@ class MealPlanSlotOut(BaseModel):
 
 class MealPlanResponse(BaseModel):
     patient_id: str
+    glucose_analysis: str | None = None
     slots: list[MealPlanSlotOut]
     verification: dict[str, Any] | None = None
 
@@ -350,8 +351,26 @@ def get_patient_meal_plan(
     recent_vals = [float(r.glucose_mg_dl) for r in readings[-14:]]
     latest_val = recent_vals[-1] if recent_vals else None
     avg_val = mean(recent_vals) if recent_vals else None
+    tir_pct = round(100.0 * sum(1 for v in recent_vals if 70.0 <= v <= 180.0) / len(recent_vals)) if recent_vals else None
     has_highs = (latest_val is not None and latest_val >= 180) or (avg_val is not None and avg_val >= 155)
     has_lows = any(v < 70 for v in recent_vals)
+
+    if recent_vals:
+        if has_highs:
+            glucose_analysis = f"Latest {round(latest_val)} mg/dL · Avg {round(avg_val)} mg/dL ({tir_pct}% in target) — prioritizing low-GL, high-fibre meals."
+        elif has_lows:
+            glucose_analysis = f"Recent low (<70 mg/dL) detected · Avg {round(avg_val)} mg/dL — prioritizing steady protein + slow carbs."
+        else:
+            glucose_analysis = f"Latest {round(latest_val)} mg/dL · {tir_pct}% in target — balanced low-GL meals matched to your curve."
+    else:
+        glucose_analysis = "No glucose readings yet — showing balanced low-GL meals. Log Daily Sugar to personalize."
+
+    # Personal excursion history per recipe name
+    excursion_by_name: dict[str, list[float]] = {}
+    for m in meals:
+        ev = eval_by_id.get(m.id)
+        if ev and ev.excursion_delta_mg_dl is not None:
+            excursion_by_name.setdefault(m.description.lower(), []).append(ev.excursion_delta_mg_dl)
 
     meds = list(db.scalars(select(Medication).where(Medication.patient_id == patient.id, Medication.is_active.is_(True))).all())
     has_sulfo = any("sulfonylurea" in (m.drug_class or "").lower() for m in meds)
@@ -395,6 +414,14 @@ def get_patient_meal_plan(
             s = ro.nutrition.estimated_gl - ro.nutrition.protein_g * 0.3 - ro.nutrition.fibre_g * 0.4
         if prefs and prefs.budget_tier == "low" and ro.cost_tier == "low":
             s -= 3.0
+        # Personalize using past logged post-meal glucose excursions
+        for desc, deltas in excursion_by_name.items():
+            if ro.name.lower() in desc or desc in ro.name.lower():
+                avg_d = mean(deltas)
+                if avg_d < 30:
+                    s -= 4.0
+                elif avg_d >= 50:
+                    s += 6.0
         return s
 
     from app.agents.specialists import recipe_allowed_for_patient
@@ -442,6 +469,7 @@ def get_patient_meal_plan(
     )
     return {
         "patient_id": str(patient.id),
+        "glucose_analysis": glucose_analysis,
         "slots": [s.model_dump() for s in slots_out],
         "verification": verification,
     }

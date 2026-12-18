@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../services/api_client.dart';
 import '../services/voice_service.dart';
 import '../theme.dart';
-import '../widgets/verification_card.dart';
 
 class ExerciseScreen extends StatefulWidget {
   final GlyApiClient api;
@@ -18,7 +17,6 @@ class ExerciseScreen extends StatefulWidget {
 
 class _ExerciseScreenState extends State<ExerciseScreen> {
   Map<String, dynamic>? _card;
-  Map<String, dynamic>? _verification;
   List<Map<String, dynamic>> _routines = [];
   Map<String, dynamic>? _selected;
 
@@ -51,7 +49,6 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
         final rts = (c['recommended_routines'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
         setState(() {
           _card = c;
-          _verification = res['verification'] as Map<String, dynamic>?;
           _routines = rts;
           if (_selected == null && rts.isNotEmpty) {
             _selected = rts.first;
@@ -222,7 +219,6 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
           ),
         ),
 
-        VerificationCard(verification: _verification, voice: widget.voice),
         const SizedBox(height: 10),
 
         // Step 2: Personalized Routines + Live Timer
