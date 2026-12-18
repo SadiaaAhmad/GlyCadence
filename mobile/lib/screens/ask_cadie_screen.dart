@@ -1,0 +1,279 @@
+import 'package:flutter/material.dart';
+import '../services/api_client.dart';
+import '../services/voice_service.dart';
+import '../theme.dart';
+import '../widgets/verification_card.dart';
+
+class AskCadieScreen extends StatefulWidget {
+  final GlyApiClient api;
+  final VoiceService voice;
+  final String patientId;
+
+  const AskCadieScreen({super.key, required this.api, required this.voice, required this.patientId});
+
+  @override
+  State<AskCadieScreen> createState() => _AskCadieScreenState();
+}
+
+class _AskCadieScreenState extends State<AskCadieScreen> {
+  final _inputCtrl = TextEditingController();
+  final _scrollCtrl = ScrollController();
+
+  String? _sessionId;
+  List<Map<String, dynamic>> _messages = [];
+  bool _sending = false;
+  bool _listening = false;
+  bool _voiceAutoSpeak = false;
+  String _partialSpeech = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSession();
+  }
+
+  @override
+  void dispose() {
+    _inputCtrl.dispose();
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadSession() async {
+    try {
+      final sessions = await widget.api.listChatSessions(widget.patientId);
+      if (sessions.isNotEmpty) {
+        _sessionId = sessions.first['id'].toString();
+        final msgs = await widget.api.getChatMessages(widget.patientId, _sessionId!);
+        if (mounted) setState(() => _messages = msgs);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _send(String rawText) async {
+    final text = rawText.trim();
+    if (text.isEmpty || _sending) return;
+    _inputCtrl.clear();
+    setState(() => _sending = true);
+    try {
+      if (_sessionId == null) {
+        final created = await widget.api.createChatSession(widget.patientId, title: text.length > 40 ? text.substring(0, 40) : text);
+        _sessionId = created['id'].toString();
+      }
+      final turn = await widget.api.sendChatMessage(widget.patientId, _sessionId!, text);
+      final pMsg = turn['patient_message'] as Map<String, dynamic>;
+      final cMsg = turn['cadie_message'] as Map<String, dynamic>;
+      setState(() {
+        _messages = [..._messages, pMsg, cMsg];
+      });
+      if (_voiceAutoSpeak) {
+        await widget.voice.speak((cMsg['content'] ?? '').toString());
+      }
+      await Future.delayed(const Duration(milliseconds: 100));
+      if (_scrollCtrl.hasClients) {
+        _scrollCtrl.animateTo(
+          _scrollCtrl.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOut,
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Cadie error: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _toggleMic() async {
+    if (_listening) {
+      await widget.voice.stopListening();
+      setState(() => _listening = false);
+      return;
+    }
+    setState(() {
+      _listening = true;
+      _partialSpeech = '';
+      _voiceAutoSpeak = true;
+    });
+    await widget.voice.startListening(
+      onPartial: (p) {
+        if (mounted) setState(() => _partialSpeech = p);
+      },
+      onFinal: (finalText) {
+        if (mounted) {
+          setState(() {
+            _listening = false;
+            _partialSpeech = '';
+          });
+          _send(finalText);
+        }
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text('Ask Cadie (RAG + Voice)', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+              FilterChip(
+                selected: _voiceAutoSpeak,
+                label: Text(_voiceAutoSpeak ? 'Voice On' : 'Voice Off', style: const TextStyle(fontSize: 12)),
+                avatar: Icon(_voiceAutoSpeak ? Icons.volume_up : Icons.volume_off, size: 16),
+                onSelected: (v) async {
+                  if (!v) await widget.voice.stopSpeaking();
+                  setState(() => _voiceAutoSpeak = v);
+                },
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: _messages.isEmpty
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Image.asset('assets/images/glycadence-logo.png', height: 64),
+                        const SizedBox(height: 12),
+                        const Text('Tap the mic or type a question', style: TextStyle(fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          alignment: WrapAlignment.center,
+                          children: [
+                            'Which meals keep my sugar steady?',
+                            'Explain my medicines',
+                            'Plan my Ramadan suhoor & iftar',
+                          ]
+                              .map((q) => ActionChip(label: Text(q, style: const TextStyle(fontSize: 12)), onPressed: () => _send(q)))
+                              .toList(),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : ListView.builder(
+                  controller: _scrollCtrl,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  itemCount: _messages.length,
+                  itemBuilder: (context, idx) {
+                    final m = _messages[idx];
+                    final isPatient = m['role'] == 'patient';
+                    final cards = (m['cards'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+                    final verCard = cards.cast<Map<String, dynamic>?>().firstWhere(
+                          (c) => c?['type'] == 'verification_card',
+                          orElse: () => null,
+                        );
+                    return Align(
+                      alignment: isPatient ? Alignment.centerRight : Alignment.centerLeft,
+                      child: Container(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.88),
+                        child: Column(
+                          crossAxisAlignment: isPatient ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(13),
+                              decoration: BoxDecoration(
+                                color: isPatient ? GlyTheme.coral : Theme.of(context).cardTheme.color,
+                                borderRadius: BorderRadius.circular(16),
+                                border: isPatient ? null : Border.all(color: Theme.of(context).dividerColor),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    (m['content'] ?? '').toString(),
+                                    style: TextStyle(color: isPatient ? Colors.white : null, fontSize: 14, height: 1.4),
+                                  ),
+                                  if (!isPatient) ...[
+                                    const SizedBox(height: 6),
+                                    Align(
+                                      alignment: Alignment.centerRight,
+                                      child: TextButton.icon(
+                                        style: TextButton.styleFrom(
+                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                          minimumSize: Size.zero,
+                                        ),
+                                        onPressed: () => widget.voice.speak((m['content'] ?? '').toString()),
+                                        icon: const Icon(Icons.volume_up, size: 15, color: GlyTheme.coral),
+                                        label: const Text('Listen', style: TextStyle(fontSize: 11.5)),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            if (!isPatient && verCard != null)
+                              VerificationCard(verification: verCard, voice: widget.voice),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+        if (_listening)
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: GlyTheme.coral.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Text('Listening… ${_partialSpeech.isEmpty ? "Speak now" : _partialSpeech}',
+                style: const TextStyle(color: GlyTheme.coral, fontWeight: FontWeight.w600, fontSize: 12.5)),
+          ),
+        if (_sending) const LinearProgressIndicator(color: GlyTheme.coral),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+            child: Row(
+              children: [
+                IconButton.filledTonal(
+                  onPressed: _sending ? null : _toggleMic,
+                  style: IconButton.styleFrom(
+                    backgroundColor: _listening ? GlyTheme.coral : null,
+                    foregroundColor: _listening ? Colors.white : null,
+                  ),
+                  icon: Icon(_listening ? Icons.mic_off : Icons.mic),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _inputCtrl,
+                    onSubmitted: _send,
+                    decoration: const InputDecoration(
+                      hintText: 'Ask Cadie or tap mic...',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                IconButton.filled(
+                  style: IconButton.styleFrom(backgroundColor: GlyTheme.coral, foregroundColor: Colors.white),
+                  onPressed: _sending ? null : () => _send(_inputCtrl.text),
+                  icon: const Icon(Icons.send),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}

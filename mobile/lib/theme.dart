@@ -1,60 +1,72 @@
 import 'package:flutter/material.dart';
 
-class GlyCadenceTheme {
-  static const Color ink = Color(0xFF2B1E2F);
-  static const Color cream = Color(0xFFFBF6EF);
-  static const Color clay = Color(0xFFE9DCCB);
-  static const Color darkPlumBg = Color(0xFF1C1420);
-  static const Color darkPlumCard = Color(0xFF2A1F2E);
-  static const Color darkBorder = Color(0xFF43324A);
-  static const Color coral = Color(0xFFFF4D4D);
-  static const Color saffron = Color(0xFFF2A93B);
-  static const Color terracotta = Color(0xFFC8553D);
+class GlyTheme {
+  static const Color coral = Color(0xFFEF4444);
+  static const Color emerald = Color(0xFF239B62);
+  static const Color amber = Color(0xFFF59E0B);
   static const Color berry = Color(0xFF8E2C5A);
 
-  static ThemeData light() {
-    return ThemeData(
-      useMaterial3: true,
-      brightness: Brightness.light,
-      scaffoldBackgroundColor: cream,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: coral,
-        primary: ink,
-        secondary: coral,
-        surface: Colors.white,
-        brightness: Brightness.light,
-      ),
-      cardTheme: CardThemeData(
-        elevation: 0,
-        color: Colors.white,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: clay, width: 1),
-        ),
-      ),
-    );
-  }
+  static const Color lightBg = Color(0xFFFAF9F6);
+  static const Color lightCard = Color(0xFFFFFFFF);
+  static const Color lightBorder = Color(0xFFE5E2DC);
+  static const Color lightInk = Color(0xFF18181B);
+  static const Color lightMuted = Color(0xFF64748B);
 
-  static ThemeData dark() {
-    return ThemeData(
-      useMaterial3: true,
-      brightness: Brightness.dark,
-      scaffoldBackgroundColor: darkPlumBg,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: coral,
-        primary: saffron,
-        secondary: coral,
-        surface: darkPlumCard,
-        brightness: Brightness.dark,
-      ),
-      cardTheme: CardThemeData(
-        elevation: 0,
-        color: darkPlumCard,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: darkBorder, width: 1),
+  static const Color darkBg = Color(0xFF0D1015);
+  static const Color darkCard = Color(0xFF151921);
+  static const Color darkBorder = Color(0xFF262C38);
+  static const Color darkInk = Color(0xFFF4F4F5);
+  static const Color darkMuted = Color(0xFF94A3B8);
+
+  static ThemeData light() => ThemeData(
+        useMaterial3: true,
+        brightness: Brightness.light,
+        scaffoldBackgroundColor: lightBg,
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: coral,
+          brightness: Brightness.light,
+          primary: coral,
+          surface: lightCard,
         ),
-      ),
-    );
-  }
+        cardTheme: CardThemeData(
+          color: lightCard,
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+            side: const BorderSide(color: lightBorder),
+          ),
+        ),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: lightBg,
+          foregroundColor: lightInk,
+          elevation: 0,
+          scrolledUnderElevation: 0,
+        ),
+      );
+
+  static ThemeData dark() => ThemeData(
+        useMaterial3: true,
+        brightness: Brightness.dark,
+        scaffoldBackgroundColor: darkBg,
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: coral,
+          brightness: Brightness.dark,
+          primary: coral,
+          surface: darkCard,
+        ),
+        cardTheme: CardThemeData(
+          color: darkCard,
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+            side: const BorderSide(color: darkBorder),
+          ),
+        ),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: darkBg,
+          foregroundColor: darkInk,
+          elevation: 0,
+          scrolledUnderElevation: 0,
+        ),
+      );
 }
