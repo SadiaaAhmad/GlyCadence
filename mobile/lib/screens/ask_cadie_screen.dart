@@ -61,7 +61,8 @@ class _AskCadieScreenState extends State<AskCadieScreen> {
       }
       final turn = await widget.api.sendChatMessage(widget.patientId, _sessionId!, text);
       final pMsg = turn['patient_message'] as Map<String, dynamic>;
-      final cMsg = turn['cadie_message'] as Map<String, dynamic>;
+      final cMsg = Map<String, dynamic>.from(turn['cadie_message'] as Map<String, dynamic>);
+      cMsg['helpers_used'] = turn['helpers_used'] ?? [];
       setState(() {
         _messages = [..._messages, pMsg, cMsg];
       });
@@ -180,6 +181,7 @@ class _AskCadieScreenState extends State<AskCadieScreen> {
                   itemBuilder: (context, idx) {
                     final m = _messages[idx];
                     final isPatient = m['role'] == 'patient';
+                    final helpers = (m['helpers_used'] as List<dynamic>? ?? []).cast<String>();
                     return Align(
                       alignment: isPatient ? Alignment.centerRight : Alignment.centerLeft,
                       child: Container(
@@ -198,6 +200,13 @@ class _AskCadieScreenState extends State<AskCadieScreen> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
+                                  if (!isPatient && helpers.isNotEmpty) ...[
+                                    Text(
+                                      'Consulted: ${helpers.join(" · ")}',
+                                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: GlyTheme.coral),
+                                    ),
+                                    const SizedBox(height: 4),
+                                  ],
                                   Text(
                                     (m['content'] ?? '').toString(),
                                     style: TextStyle(color: isPatient ? Colors.white : null, fontSize: 14, height: 1.4),

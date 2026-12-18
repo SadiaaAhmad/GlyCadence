@@ -7,6 +7,7 @@ import '../services/notification_service.dart';
 import '../services/voice_service.dart';
 import '../theme.dart';
 import '../widgets/ui_states.dart';
+import 'meal_detail_screen.dart';
 
 class CareHubScreen extends StatelessWidget {
   final GlyApiClient api;
@@ -59,7 +60,7 @@ class CareHubScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 72),
       children: [
         // Profile Card
         Card(
@@ -250,7 +251,7 @@ class _MedicinesPageState extends State<_MedicinesPage> {
           : SafeArea(
               top: false,
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 48),
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 72),
                 children: [
                   if (recs.isNotEmpty) ...[
                     ...recs.take(2).map((r) => Card(
@@ -264,6 +265,10 @@ class _MedicinesPageState extends State<_MedicinesPage> {
                                 const SizedBox(height: 4),
                                 Text('Discuss: ${r['option_class']}',
                                     style: const TextStyle(color: GlyTheme.coral, fontWeight: FontWeight.w600, fontSize: 12.5)),
+                                if ((r['why'] ?? '').toString().isNotEmpty) ...[
+                                  const SizedBox(height: 4),
+                                  Text((r['why'] ?? '').toString(), style: Theme.of(context).textTheme.bodySmall),
+                                ],
                               ],
                             ),
                           ),
@@ -407,44 +412,75 @@ class _RamadanPage extends StatelessWidget {
   final String patientId;
   const _RamadanPage({required this.api, required this.patientId});
 
-  Widget _fastingMealRow(BuildContext context, String label, String name, String why, String? imgUrl) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(10),
-          child: (imgUrl != null && imgUrl.isNotEmpty)
-              ? Image.network(
-                  imgUrl,
-                  width: 56,
-                  height: 56,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => Container(
-                    width: 56,
-                    height: 56,
-                    color: GlyTheme.coral.withValues(alpha: 0.12),
-                    child: const Icon(Icons.restaurant, color: GlyTheme.coral, size: 22),
-                  ),
-                )
-              : Container(
-                  width: 56,
-                  height: 56,
-                  color: GlyTheme.coral.withValues(alpha: 0.12),
-                  child: const Icon(Icons.restaurant, color: GlyTheme.coral, size: 22),
-                ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: GlyTheme.coral)),
-              Text(name, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-              if (why.isNotEmpty) Text(why, style: Theme.of(context).textTheme.bodySmall),
-            ],
+  Widget _fastingMealRow(
+    BuildContext context,
+    String label,
+    String name,
+    String why,
+    String? rawImgUrl,
+    List<dynamic> steps,
+    String guidance,
+  ) {
+    final imgUrl = resolveMealImageUrl(api.baseUrl, rawImgUrl);
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: () => Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => MealDetailScreen(
+            baseUrl: api.baseUrl,
+            recipe: {
+              'name': name,
+              'image_url': rawImgUrl,
+              'fit_note': why,
+              'guidance_note': guidance,
+              'steps': steps,
+            },
           ),
         ),
-      ],
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: imgUrl != null
+                  ? Image.network(
+                      imgUrl,
+                      width: 58,
+                      height: 58,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => Container(
+                        width: 58,
+                        height: 58,
+                        color: GlyTheme.coral.withValues(alpha: 0.12),
+                        child: const Icon(Icons.restaurant, color: GlyTheme.coral, size: 22),
+                      ),
+                    )
+                  : Container(
+                      width: 58,
+                      height: 58,
+                      color: GlyTheme.coral.withValues(alpha: 0.12),
+                      child: const Icon(Icons.restaurant, color: GlyTheme.coral, size: 22),
+                    ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(label, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: GlyTheme.coral)),
+                  Text(name, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                  if (why.isNotEmpty) Text(why, style: Theme.of(context).textTheme.bodySmall),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right, size: 18),
+          ],
+        ),
+      ),
     );
   }
 
@@ -461,7 +497,7 @@ class _RamadanPage extends StatelessWidget {
           return SafeArea(
             top: false,
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 48),
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 72),
               children: [
                 Card(
                   child: Padding(
@@ -480,18 +516,22 @@ class _RamadanPage extends StatelessWidget {
                         const Divider(height: 22),
                         _fastingMealRow(
                           context,
-                          'SUHOOR',
+                          'SUHOOR · Tap for prep',
                           (c['suhoor_name'] ?? '').toString(),
                           (c['suhoor_why'] ?? '').toString(),
                           c['suhoor_image_url']?.toString(),
+                          (c['suhoor_steps'] as List<dynamic>? ?? []),
+                          (c['suhoor_guidance'] ?? '').toString(),
                         ),
                         const SizedBox(height: 14),
                         _fastingMealRow(
                           context,
-                          'IFTAR',
+                          'IFTAR · Tap for prep',
                           (c['iftar_name'] ?? '').toString(),
                           (c['iftar_why'] ?? '').toString(),
                           c['iftar_image_url']?.toString(),
+                          (c['iftar_steps'] as List<dynamic>? ?? []),
+                          (c['iftar_guidance'] ?? '').toString(),
                         ),
                         const Divider(height: 22),
                         const Text('Break-the-Fast Rules', style: TextStyle(fontWeight: FontWeight.w700)),
@@ -588,7 +628,7 @@ class _VisitReportPage extends StatelessWidget {
               : SafeArea(
                   top: false,
                   child: ListView(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 48),
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 72),
                     children: [
                       SizedBox(
                         width: double.infinity,

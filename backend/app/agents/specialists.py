@@ -849,10 +849,14 @@ def run_roza_guide_agent(
             "suhoor_name": suhoor.name if suhoor else "Suhoor dalia + eggs",
             "suhoor_image_url": suhoor.image_url if suhoor else None,
             "suhoor_why": suhoor_why,
+            "suhoor_steps": list(suhoor.steps or []) if suhoor else [],
+            "suhoor_guidance": suhoor.guidance_note if suhoor else "",
             "iftar_recipe_id": str(iftar.id) if iftar else None,
             "iftar_name": iftar.name if iftar else "1 date + chana chaat + chicken tikka",
             "iftar_image_url": iftar.image_url if iftar else None,
             "iftar_why": iftar_why,
+            "iftar_steps": list(iftar.steps or []) if iftar else [],
+            "iftar_guidance": iftar.guidance_note if iftar else "",
             "check_times": ["Mid-day", "Pre-Iftar", "2 hours post-Iftar"],
         }
     ]

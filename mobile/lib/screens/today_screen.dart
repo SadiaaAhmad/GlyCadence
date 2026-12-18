@@ -4,6 +4,7 @@ import '../services/api_client.dart';
 import '../services/notification_service.dart';
 import '../theme.dart';
 import '../widgets/ui_states.dart';
+import 'meal_detail_screen.dart';
 
 class TodayScreen extends StatefulWidget {
   final GlyApiClient api;
@@ -26,6 +27,8 @@ class TodayScreen extends StatefulWidget {
 class _TodayScreenState extends State<TodayScreen> {
   Map<String, dynamic>? _overview;
   Map<String, dynamic>? _readings;
+  Map<String, dynamic>? _mealPlan;
+  DateTime _selectedDate = DateTime.now();
   bool _loading = true;
   String? _error;
 
@@ -43,12 +46,14 @@ class _TodayScreenState extends State<TodayScreen> {
     try {
       final results = await Future.wait([
         widget.api.getTodayOverview(widget.patientId),
-        widget.api.getGlucoseReadings(widget.patientId, days: 1),
+        widget.api.getGlucoseReadings(widget.patientId, days: 7),
+        widget.api.getMealPlan(widget.patientId),
       ]);
       if (!mounted) return;
       setState(() {
         _overview = results[0];
         _readings = results[1];
+        _mealPlan = results[2];
       });
     } catch (e) {
       if (mounted) {
@@ -224,19 +229,46 @@ class _TodayScreenState extends State<TodayScreen> {
     }
 
     final hero = (_overview?['hero'] as Map<String, dynamic>?) ?? {};
-    final latest = hero['latest_mg_dl'] ?? _readings?['latest_glucose_mg_dl'];
-    final tir = hero['tir_pct'];
-    final points = ((_readings?['readings'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
-    final recentPts = points.length > 30 ? points.sublist(points.length - 30) : points;
+    final allPoints = ((_readings?['readings'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
+    final now = DateTime.now();
+    final isSelectedToday = _selectedDate.year == now.year &&
+        _selectedDate.month == now.month &&
+        _selectedDate.day == now.day;
+
+    final dayPoints = allPoints.where((pt) {
+      final raw = (pt['recorded_at'] ?? '').toString();
+      final dt = DateTime.tryParse(raw)?.toLocal();
+      if (dt == null) return false;
+      return dt.year == _selectedDate.year && dt.month == _selectedDate.month && dt.day == _selectedDate.day;
+    }).toList();
+
+    final recentPts = dayPoints.isNotEmpty
+        ? (dayPoints.length > 30 ? dayPoints.sublist(dayPoints.length - 30) : dayPoints)
+        : (isSelectedToday && allPoints.isNotEmpty
+            ? (allPoints.length > 30 ? allPoints.sublist(allPoints.length - 30) : allPoints)
+            : <Map<String, dynamic>>[]);
+
     final spots = <FlSpot>[];
     for (var i = 0; i < recentPts.length; i++) {
       final v = (recentPts[i]['glucose_mg_dl'] as num?)?.toDouble();
       if (v != null) spots.add(FlSpot(i.toDouble(), v));
     }
+
+    final latest = dayPoints.isNotEmpty
+        ? dayPoints.last['glucose_mg_dl']
+        : (isSelectedToday ? (hero['latest_mg_dl'] ?? _readings?['latest_glucose_mg_dl']) : null);
+    final tir = dayPoints.isNotEmpty
+        ? ((dayPoints.where((p) {
+                  final v = (p['glucose_mg_dl'] as num?)?.toDouble() ?? 0;
+                  return v >= 70 && v <= 180;
+                }).length *
+                100) /
+            dayPoints.length)
+            .round()
+        : (isSelectedToday ? hero['tir_pct'] : null);
     final nextUp = ((_overview?['next_up'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final now = DateTime.now();
     final weekStart = now.subtract(Duration(days: now.weekday - 1));
     const dayLetters = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 
@@ -244,7 +276,7 @@ class _TodayScreenState extends State<TodayScreen> {
       onRefresh: _load,
       color: GlyTheme.coral,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 72),
         children: [
           // Clean Greeting
           Text(
@@ -258,39 +290,42 @@ class _TodayScreenState extends State<TodayScreen> {
           ),
           const SizedBox(height: 14),
 
-          // Minimal 7-Day Week Strip
+          // Clickable 7-Day Week Strip
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: List.generate(7, (i) {
               final d = weekStart.add(Duration(days: i));
-              final isToday = d.day == now.day && d.month == now.month;
-              return Container(
-                width: 44,
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                decoration: BoxDecoration(
-                  color: isToday ? (isDark ? GlyTheme.coral : GlyTheme.lightInk) : Colors.transparent,
-                  borderRadius: BorderRadius.circular(18),
-                ),
-                child: Column(
-                  children: [
-                    Text(
-                      dayLetters[i],
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: isToday ? Colors.white70 : Theme.of(context).textTheme.bodySmall?.color,
+              final isSelected = d.year == _selectedDate.year && d.month == _selectedDate.month && d.day == _selectedDate.day;
+              return GestureDetector(
+                onTap: () => setState(() => _selectedDate = d),
+                child: Container(
+                  width: 44,
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  decoration: BoxDecoration(
+                    color: isSelected ? (isDark ? GlyTheme.coral : GlyTheme.lightInk) : Colors.transparent,
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  child: Column(
+                    children: [
+                      Text(
+                        dayLetters[i],
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: isSelected ? Colors.white70 : Theme.of(context).textTheme.bodySmall?.color,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${d.day}',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w800,
-                        color: isToday ? Colors.white : null,
+                      const SizedBox(height: 4),
+                      Text(
+                        '${d.day}',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                          color: isSelected ? Colors.white : null,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               );
             }),
@@ -403,11 +438,33 @@ class _TodayScreenState extends State<TodayScreen> {
                             LineChartData(
                               minY: 50,
                               maxY: 260,
-                              gridData: const FlGridData(show: true, drawVerticalLine: false),
-                              titlesData: const FlTitlesData(
-                                topTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                                rightTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                                bottomTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                              gridData: const FlGridData(
+                                show: true,
+                                drawVerticalLine: false,
+                                horizontalInterval: 50,
+                              ),
+                              titlesData: FlTitlesData(
+                                topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                                rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                                bottomTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                                leftTitles: AxisTitles(
+                                  sideTitles: SideTitles(
+                                    showTitles: true,
+                                    reservedSize: 38,
+                                    interval: 50,
+                                    getTitlesWidget: (val, meta) {
+                                      if (val % 50 != 0) return const SizedBox.shrink();
+                                      return Padding(
+                                        padding: const EdgeInsets.only(right: 6),
+                                        child: Text(
+                                          '${val.toInt()}',
+                                          style: Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: 11),
+                                          textAlign: TextAlign.right,
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ),
                               ),
                               rangeAnnotations: RangeAnnotations(
                                 horizontalRangeAnnotations: [
@@ -506,6 +563,26 @@ class _TodayScreenState extends State<TodayScreen> {
                           style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
                         ),
                         subtitle: Text((item['window'] ?? '').toString(), style: const TextStyle(fontSize: 12)),
+                        trailing: const Icon(Icons.chevron_right, size: 18),
+                        onTap: () {
+                          final slotKey = (item['slot'] ?? '').toString().toLowerCase();
+                          final slots = ((_mealPlan?['slots'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
+                          final matchedSlot = slots.cast<Map<String, dynamic>?>().firstWhere(
+                                (s) => (s?['slot'] ?? '').toString().toLowerCase() == slotKey,
+                                orElse: () => null,
+                              );
+                          final recs = (matchedSlot?['recommended_recipes'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+                          if (recs.isNotEmpty) {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => MealDetailScreen(baseUrl: widget.api.baseUrl, recipe: recs.first),
+                              ),
+                            );
+                          } else {
+                            widget.onNavigateTab?.call(2);
+                          }
+                        },
                       ),
                     ),
                   ),

@@ -3,6 +3,7 @@ import '../services/api_client.dart';
 import '../services/voice_service.dart';
 import '../theme.dart';
 import '../widgets/ui_states.dart';
+import 'meal_detail_screen.dart';
 
 class MealsScreen extends StatefulWidget {
   final GlyApiClient api;
@@ -102,84 +103,37 @@ class _MealsScreenState extends State<MealsScreen> {
     }
   }
 
-  Widget _mealThumb(String? url) {
+  Widget _mealThumb(String? rawUrl) {
+    final url = resolveMealImageUrl(widget.api.baseUrl, rawUrl);
     return ClipRRect(
-      borderRadius: BorderRadius.circular(10),
-      child: (url != null && url.isNotEmpty)
+      borderRadius: BorderRadius.circular(12),
+      child: url != null
           ? Image.network(
               url,
-              width: 56,
-              height: 56,
+              width: 58,
+              height: 58,
               fit: BoxFit.cover,
               errorBuilder: (_, __, ___) => Container(
-                width: 56,
-                height: 56,
+                width: 58,
+                height: 58,
                 color: GlyTheme.coral.withValues(alpha: 0.12),
                 child: const Icon(Icons.restaurant, color: GlyTheme.coral, size: 22),
               ),
             )
           : Container(
-              width: 56,
-              height: 56,
+              width: 58,
+              height: 58,
               color: GlyTheme.coral.withValues(alpha: 0.12),
               child: const Icon(Icons.restaurant, color: GlyTheme.coral, size: 22),
             ),
     );
   }
 
-  void _showRecipeSheet(Map<String, dynamic> rec) {
-    final nut = (rec['nutrition'] as Map<String, dynamic>?) ?? {};
-    final steps = (rec['steps'] as List<dynamic>? ?? []).cast<String>();
-    final img = rec['image_url']?.toString();
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (img != null && img.isNotEmpty) ...[
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(14),
-                  child: Image.network(
-                    img,
-                    height: 170,
-                    width: double.infinity,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                  ),
-                ),
-                const SizedBox(height: 12),
-              ],
-              Text((rec['name'] ?? '').toString(), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-              const SizedBox(height: 4),
-              Text(
-                '${nut['carbs_g']}g carbs · ${nut['sugar_g']}g sugar · ${nut['fibre_g']}g fibre · ${nut['protein_g']}g protein · ${nut['kcal']} kcal',
-                style: const TextStyle(fontSize: 12.5, color: GlyTheme.coral, fontWeight: FontWeight.w600),
-              ),
-              if ((rec['guidance_note'] ?? '').toString().isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text((rec['guidance_note'] ?? '').toString(), style: const TextStyle(fontSize: 13)),
-              ],
-              if (steps.isNotEmpty) ...[
-                const Divider(height: 18),
-                const Text('Quick Steps', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                const SizedBox(height: 6),
-                ...steps.asMap().entries.map(
-                      (e) => Padding(
-                        padding: const EdgeInsets.only(bottom: 5),
-                        child: Text('${e.key + 1}. ${e.value}', style: const TextStyle(fontSize: 13)),
-                      ),
-                    ),
-              ],
-            ],
-          ),
-        ),
+  void _openMealDetail(Map<String, dynamic> rec) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => MealDetailScreen(baseUrl: widget.api.baseUrl, recipe: rec),
       ),
     );
   }
@@ -229,7 +183,7 @@ class _MealsScreenState extends State<MealsScreen> {
                     onRefresh: _loadPlan,
                     color: GlyTheme.coral,
                     child: ListView(
-                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 72),
                       children: [
                         if (glucoseAnalysis.isNotEmpty) ...[
                           Container(
@@ -332,18 +286,21 @@ class _MealsScreenState extends State<MealsScreen> {
                                       const Divider(height: 16),
                                       ...recs.take(3).map((rec) {
                                         final nut = (rec['nutrition'] as Map<String, dynamic>?) ?? {};
+                                        final fitNote = (rec['fit_note'] ?? '').toString();
                                         return ListTile(
                                           dense: true,
-                                          contentPadding: const EdgeInsets.symmetric(vertical: 2),
+                                          contentPadding: const EdgeInsets.symmetric(vertical: 4),
                                           leading: _mealThumb(rec['image_url']?.toString()),
                                           title: Text((rec['name'] ?? '').toString(),
-                                              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+                                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
                                           subtitle: Text(
-                                            '${nut['carbs_g']}g carbs · ${nut['sugar_g']}g sugar · ${nut['fibre_g']}g fibre',
+                                            fitNote.isNotEmpty
+                                                ? fitNote
+                                                : '${nut['carbs_g']}g carbs · ${nut['protein_g']}g protein · ${nut['fat_g']}g fat',
                                             style: const TextStyle(fontSize: 11.5),
                                           ),
                                           trailing: const Icon(Icons.chevron_right, size: 18),
-                                          onTap: () => _showRecipeSheet(rec),
+                                          onTap: () => _openMealDetail(rec),
                                         );
                                       }),
                                     ],
@@ -358,7 +315,7 @@ class _MealsScreenState extends State<MealsScreen> {
 
                 // Tab 2: Strict Kitchen Chef
                 ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 72),
                   children: [
                     const Text('Kitchen Chef', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
                     const SizedBox(height: 4),
@@ -425,7 +382,7 @@ class _MealsScreenState extends State<MealsScreen> {
 
                 // Tab 3: Log Meal
                 ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 72),
                   children: [
                     const Text('Log a Meal', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
                     const SizedBox(height: 4),

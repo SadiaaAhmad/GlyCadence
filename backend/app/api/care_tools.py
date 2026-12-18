@@ -933,15 +933,13 @@ def talk_to_kindred(
     mode = "deterministic_fallback"
     if payload.mode != "deterministic_fallback" and _is_gemini_key_usable(settings.gemini_api_key):
         prompt = (
-            "You are Kindred, a warm, empathetic diabetes mental & physical health guardian.\n"
-            f"Patient latest glucose: {round(latest_g) if latest_g else 'unknown'} mg/dL.\n"
-            f"Recent check-in count: {len(wellbeing)}.\n"
-            f"Retrieved clinical & personal context:\n{rag_block}\n"
-            f"Patient says: {text}\n"
-            "Respond in 3-4 caring, practical sentences grounded in the retrieved context. Validate their feelings (diabetes burnout/distress is real), "
-            "give 1 gentle non-prescriptive comfort/safety step, and ask 1-2 short caring follow-up questions "
-            "(e.g., about sleep, foot tingling, blurry vision, or what felt hardest today) so we can note it for their doctor. "
-            "Never diagnose or change doses."
+            "You are Kindred, a warm, deeply empathetic mental health & emotional wellbeing companion.\n"
+            "IMPORTANT: Listen first to what the person is actually feeling or going through (anxiety, stress, sadness, family pressure, loneliness, burnout, sleep trouble, etc.). "
+            "Do NOT keep repeating 'diabetes' or lecturing about blood sugar unless they specifically bring up diabetes or a physical symptom.\n"
+            f"Background context (only mention gently if directly relevant): latest glucose {round(latest_g) if latest_g else 'unknown'} mg/dL.\n"
+            f"Person says: {text}\n"
+            "Respond in 3-4 genuine, caring, human sentences: validate their exact emotion, offer 1 gentle grounding/coping idea for what they shared, "
+            "and ask 1 warm open follow-up question so they feel truly heard."
         )
         ok, g_txt, _ = synthesize_plain_text(prompt, api_key=settings.gemini_api_key or "", model=settings.gemini_model)
         if ok and g_txt:
@@ -950,9 +948,10 @@ def talk_to_kindred(
 
     if not reply:
         reply = (
-            "Thank you for sharing how you're feeling — carrying diabetes every single day takes real energy, "
-            "and it's completely okay to feel worn down sometimes. I've saved this note in your personal history for your doctor visit. "
-            "To understand better: did this start after a specific meal or poor night's sleep, and have you noticed any foot tingling or blurry vision?"
+            "I hear you, and thank you for opening up about how you're feeling. "
+            "Whatever is weighing on you right now is completely valid — you don't have to carry it alone. "
+            "Taking a slow breath and stepping away from pressure for a few minutes can help. "
+            "What has been the heaviest part of your day so far?"
         )
 
     verification = verify_rag_recommendation(

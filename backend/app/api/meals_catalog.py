@@ -59,6 +59,7 @@ class RecipeOut(BaseModel):
     image_is_illustration: bool
     tags: list[str]
     guidance_note: str
+    fit_note: str | None = None
     ingredients: list[IngredientOut]
     nutrition: NutritionOut
 
@@ -439,6 +440,14 @@ def get_patient_meal_plan(
             if r.slot == slot_name and recipe_allowed_for_patient(r, restrictions, is_veg=is_veg)
         ]
         slot_recipes.sort(key=_score_recipe)
+        for ro in slot_recipes[:4]:
+            n = ro.nutrition
+            if has_highs:
+                ro.fit_note = f"Low GL ({n.estimated_gl}) · {n.protein_g}g protein, {n.fat_g}g fat — gentle on elevated sugar."
+            elif has_lows or has_sulfo:
+                ro.fit_note = f"{n.protein_g}g protein + {n.carbs_g}g slow carbs — helps prevent sugar dips."
+            else:
+                ro.fit_note = f"Balanced {n.carbs_g}g carbs · {n.protein_g}g protein · {n.fat_g}g fat ({n.gl_band} GL)."
         slots_out.append(
             MealPlanSlotOut(
                 slot=slot_name,
@@ -653,17 +662,60 @@ def create_recipe_from_ingredients(
         "roti": (45.0, 46.0, 1.5, 6.0, 9.0, 3.5, 250.0, 62.0),
         "whole wheat roti": (45.0, 46.0, 1.5, 6.0, 9.0, 3.5, 250.0, 62.0),
         "olive oil": (5.0, 0.0, 0.0, 0.0, 0.0, 100.0, 884.0, 0.0),
+        "oil": (5.0, 0.0, 0.0, 0.0, 0.0, 100.0, 884.0, 0.0),
         "butter": (5.0, 0.1, 0.1, 0.0, 0.9, 81.0, 717.0, 0.0),
         "lemon": (15.0, 9.3, 2.5, 2.8, 1.1, 0.3, 29.0, 20.0),
         "ginger": (5.0, 18.0, 1.7, 2.0, 1.8, 0.8, 80.0, 15.0),
+        "bread": (30.0, 49.0, 5.0, 2.7, 9.0, 3.2, 265.0, 75.0),
+        "whole wheat bread": (30.0, 41.0, 4.0, 6.0, 13.0, 3.4, 247.0, 51.0),
+        "naan": (90.0, 50.0, 3.5, 2.2, 9.0, 5.0, 290.0, 71.0),
+        "paratha": (80.0, 44.0, 2.0, 4.5, 7.5, 11.0, 310.0, 65.0),
+        "atta": (45.0, 72.0, 0.4, 10.7, 13.2, 2.5, 340.0, 52.0),
+        "flour": (45.0, 76.0, 0.3, 2.7, 10.3, 1.0, 364.0, 85.0),
+        "chickpeas": (100.0, 27.4, 4.8, 7.6, 8.9, 2.6, 164.0, 28.0),
+        "chana": (100.0, 27.4, 4.8, 7.6, 8.9, 2.6, 164.0, 28.0),
+        "lentils": (100.0, 20.1, 1.8, 7.9, 9.0, 0.4, 116.0, 29.0),
+        "daal": (120.0, 20.0, 2.0, 7.5, 8.5, 1.0, 125.0, 30.0),
+        "dal": (120.0, 20.0, 2.0, 7.5, 8.5, 1.0, 125.0, 30.0),
+        "beans": (100.0, 22.8, 0.3, 6.4, 8.7, 0.5, 127.0, 24.0),
+        "tofu": (100.0, 1.9, 0.6, 0.3, 8.1, 4.8, 76.0, 15.0),
+        "beef": (120.0, 0.0, 0.0, 0.0, 26.0, 11.0, 210.0, 0.0),
+        "mutton": (120.0, 0.0, 0.0, 0.0, 25.0, 12.0, 215.0, 0.0),
+        "lamb": (120.0, 0.0, 0.0, 0.0, 25.0, 12.0, 215.0, 0.0),
+        "tuna": (100.0, 0.0, 0.0, 0.0, 28.0, 1.3, 132.0, 0.0),
+        "salmon": (120.0, 0.0, 0.0, 0.0, 20.0, 13.0, 208.0, 0.0),
+        "avocado": (75.0, 8.5, 0.7, 6.7, 2.0, 14.7, 160.0, 15.0),
+        "broccoli": (100.0, 6.6, 1.7, 2.6, 2.8, 0.4, 34.0, 15.0),
+        "cauliflower": (100.0, 5.0, 1.9, 2.0, 1.9, 0.3, 25.0, 15.0),
+        "cabbage": (100.0, 5.8, 3.2, 2.5, 1.3, 0.1, 25.0, 15.0),
+        "capsicum": (80.0, 6.0, 4.2, 2.1, 1.0, 0.3, 31.0, 15.0),
+        "bell pepper": (80.0, 6.0, 4.2, 2.1, 1.0, 0.3, 31.0, 15.0),
+        "mushroom": (80.0, 3.3, 2.0, 1.0, 3.1, 0.3, 22.0, 15.0),
+        "peas": (80.0, 14.5, 5.7, 5.7, 5.4, 0.4, 81.0, 48.0),
+        "corn": (80.0, 19.0, 6.3, 2.0, 3.3, 1.4, 86.0, 52.0),
+        "okra": (100.0, 7.5, 1.5, 3.2, 1.9, 0.2, 33.0, 20.0),
+        "bhindi": (100.0, 7.5, 1.5, 3.2, 1.9, 0.2, 33.0, 20.0),
+        "strawberry": (100.0, 7.7, 4.9, 2.0, 0.7, 0.3, 32.0, 40.0),
+        "berries": (100.0, 10.0, 5.0, 3.5, 1.0, 0.3, 45.0, 35.0),
+        "orange": (120.0, 11.8, 9.4, 2.4, 0.9, 0.1, 47.0, 43.0),
+        "pear": (120.0, 15.2, 9.8, 3.1, 0.4, 0.1, 57.0, 38.0),
+        "dates": (30.0, 75.0, 66.5, 6.7, 1.8, 0.2, 277.0, 42.0),
+        "almonds": (25.0, 21.6, 4.4, 12.5, 21.2, 49.9, 579.0, 15.0),
+        "walnuts": (25.0, 13.7, 2.6, 6.7, 15.2, 65.2, 654.0, 15.0),
+        "peanut butter": (20.0, 20.0, 9.0, 6.0, 25.0, 50.0, 588.0, 14.0),
+        "chia": (15.0, 42.1, 0.0, 34.4, 16.5, 30.7, 486.0, 15.0),
+        "honey": (15.0, 82.4, 82.1, 0.2, 0.3, 0.0, 304.0, 58.0),
+        "sugar": (10.0, 100.0, 100.0, 0.0, 0.0, 0.0, 387.0, 65.0),
+        "cream": (30.0, 2.8, 2.8, 0.0, 2.1, 37.0, 340.0, 15.0),
     }
 
     ing_list: list[dict[str, Any]] = []
     tot_c = tot_s = tot_f = tot_p = tot_fat = tot_k = tot_gl = 0.0
 
     for tok in tokens:
-        if tok in BUILTIN_NUTRITION:
-            g, c100, s100, f100, p100, fat100, k100, gi = BUILTIN_NUTRITION[tok]
+        nut_key = tok if tok in BUILTIN_NUTRITION else (tok.rstrip("s") if tok.rstrip("s") in BUILTIN_NUTRITION else None)
+        if nut_key:
+            g, c100, s100, f100, p100, fat100, k100, gi = BUILTIN_NUTRITION[nut_key]
             ing_list.append({"name": tok.title(), "grams": g})
             tot_c += c100 * g / 100.0
             tot_s += s100 * g / 100.0

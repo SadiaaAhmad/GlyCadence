@@ -118,10 +118,12 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
     final mm = (_secondsLeft ~/ 60).toString().padLeft(2, '0');
     final ss = (_secondsLeft % 60).toString().padLeft(2, '0');
 
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        const Text('Mover — Guided Exercise Studio', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+    return SafeArea(
+      top: false,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 72),
+        children: [
+          const Text('Mover — Guided Exercise', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
         const SizedBox(height: 10),
 
         // Progress Rings Row
@@ -222,23 +224,26 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
         const SizedBox(height: 10),
 
         // Step 2: Personalized Routines + Live Timer
-        const Text('Step 2: Personalized Sessions', style: TextStyle(fontWeight: FontWeight.w700)),
+        const Text('Step 2: Pick a Session', style: TextStyle(fontWeight: FontWeight.w700)),
         const SizedBox(height: 8),
         ..._routines.map((r) {
           final isSel = _selected?['id'] == r['id'];
           final disabled = sugarHigh && r['id'] != 'stretch';
+          final intensity = (r['intensity'] ?? 'moderate').toString();
           return Card(
             margin: const EdgeInsets.only(bottom: 8),
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(16),
               side: BorderSide(color: isSel ? GlyTheme.coral : Theme.of(context).dividerColor, width: isSel ? 1.8 : 1),
             ),
             child: ListTile(
+              dense: true,
               enabled: !disabled,
               onTap: disabled ? null : () => _selectRoutine(r),
               title: Text((r['title'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-              subtitle: Text((r['subtitle'] ?? '').toString(), style: const TextStyle(fontSize: 12)),
-              trailing: Text('${r['duration_min']} min', style: const TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text('${r['duration_min']} min · $intensity', style: const TextStyle(fontSize: 12)),
+              trailing: Icon(isSel ? Icons.radio_button_checked : Icons.radio_button_off,
+                  color: isSel ? GlyTheme.coral : null, size: 20),
             ),
           );
         }),
@@ -278,6 +283,7 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
           ),
         ],
       ],
+      ),
     );
   }
 }

@@ -4,6 +4,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pathlib import Path
 
 from app.api.analytics import router as analytics_router
 from app.api.auth import router as auth_router
@@ -63,6 +65,10 @@ async def unhandled_exception_handler(_: Request, exc: Exception) -> JSONRespons
 
 
 app.include_router(health_router, prefix="/api/v1")
+
+_IMAGES_DIR = Path(__file__).resolve().parents[2] / "frontend" / "public" / "images"
+if _IMAGES_DIR.exists():
+    app.mount("/images", StaticFiles(directory=str(_IMAGES_DIR)), name="images")
 app.include_router(auth_router, prefix="/api/v1")
 app.include_router(patients_router, prefix="/api/v1")
 app.include_router(tracking_router, prefix="/api/v1")
