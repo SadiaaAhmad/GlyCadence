@@ -235,25 +235,147 @@ class _TodayScreenState extends State<TodayScreen> {
     }
     final nextUp = ((_overview?['next_up'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final now = DateTime.now();
+    final weekStart = now.subtract(Duration(days: now.weekday - 1));
+    const dayLetters = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+
     return RefreshIndicator(
       onRefresh: _load,
       color: GlyTheme.coral,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
         children: [
           // Clean Greeting
           Text(
             'Hi, ${widget.patientName.split(" ").first}',
-            style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
+            style: Theme.of(context).textTheme.headlineSmall,
           ),
           const SizedBox(height: 2),
           Text(
             (_overview?['greeting_line'] ?? 'Your daily summary at a glance.').toString(),
             style: Theme.of(context).textTheme.bodySmall,
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
 
-          // Glucose Hero Card (Above the Fold)
+          // Minimal 7-Day Week Strip
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: List.generate(7, (i) {
+              final d = weekStart.add(Duration(days: i));
+              final isToday = d.day == now.day && d.month == now.month;
+              return Container(
+                width: 44,
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                decoration: BoxDecoration(
+                  color: isToday ? (isDark ? GlyTheme.coral : GlyTheme.lightInk) : Colors.transparent,
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                child: Column(
+                  children: [
+                    Text(
+                      dayLetters[i],
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: isToday ? Colors.white70 : Theme.of(context).textTheme.bodySmall?.color,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '${d.day}',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: isToday ? Colors.white : null,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ),
+          const SizedBox(height: 14),
+
+          // 2-Column Pastel Stat Tiles (inspired by minimal editorial UI)
+          Row(
+            children: [
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: isDark ? GlyTheme.darkCard : GlyTheme.mintTint,
+                    borderRadius: BorderRadius.circular(22),
+                    border: isDark ? Border.all(color: GlyTheme.darkBorder) : null,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(Icons.water_drop_rounded, size: 16, color: GlyTheme.emerald),
+                          const SizedBox(width: 6),
+                          Text('Latest Sugar', style: Theme.of(context).textTheme.bodySmall),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        children: [
+                          Text(
+                            latest != null ? '${(latest as num).round()}' : '—',
+                            style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w800, letterSpacing: -0.8),
+                          ),
+                          const SizedBox(width: 4),
+                          Text('mg/dL', style: Theme.of(context).textTheme.bodySmall),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: isDark ? GlyTheme.darkCard : GlyTheme.peachTint,
+                    borderRadius: BorderRadius.circular(22),
+                    border: isDark ? Border.all(color: GlyTheme.darkBorder) : null,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(Icons.track_changes_rounded, size: 16, color: GlyTheme.coral),
+                          const SizedBox(width: 6),
+                          Text('In Target', style: Theme.of(context).textTheme.bodySmall),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        children: [
+                          Text(
+                            tir != null ? '$tir%' : '—',
+                            style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w800, letterSpacing: -0.8),
+                          ),
+                          const SizedBox(width: 4),
+                          Text('70–180', style: Theme.of(context).textTheme.bodySmall),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+
+          // Glucose Curve Card
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -263,41 +385,13 @@ class _TodayScreenState extends State<TodayScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('Latest Glucose', style: Theme.of(context).textTheme.bodySmall),
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.baseline,
-                            textBaseline: TextBaseline.alphabetic,
-                            children: [
-                              Text(
-                                latest != null ? '${(latest as num).round()}' : '—',
-                                style: const TextStyle(fontSize: 40, fontWeight: FontWeight.w800),
-                              ),
-                              const SizedBox(width: 6),
-                              Text('mg/dL', style: Theme.of(context).textTheme.bodySmall),
-                            ],
-                          ),
-                        ],
-                      ),
-                      if (tir != null)
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: GlyTheme.emerald.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Text(
-                            '$tir% in range',
-                            style: const TextStyle(color: GlyTheme.emerald, fontWeight: FontWeight.w700, fontSize: 12.5),
-                          ),
-                        ),
+                      const Text('24h Glucose Trend', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                      Text('Target 70–180', style: Theme.of(context).textTheme.bodySmall),
                     ],
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 12),
                   SizedBox(
-                    height: 150,
+                    height: 140,
                     child: spots.isEmpty
                         ? Center(
                             child: Text(

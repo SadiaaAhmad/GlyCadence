@@ -28,7 +28,7 @@ class _GlyCadenceAppState extends State<GlyCadenceApp> {
   final VoiceService _voice = VoiceService();
 
   bool _booting = true;
-  bool _dark = true;
+  bool _dark = false;
   int _tabIndex = 0;
   String _patientName = 'Patient';
   List<Map<String, dynamic>> _patients = [];
@@ -196,19 +196,64 @@ class _GlyCadenceAppState extends State<GlyCadenceApp> {
                       ),
                     ],
                   ),
-                  bottomNavigationBar: NavigationBar(
-                    selectedIndex: _tabIndex,
-                    onDestinationSelected: (i) => setState(() => _tabIndex = i),
-                    indicatorColor: GlyTheme.coral.withValues(alpha: 0.18),
-                    destinations: const [
-                      NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home, color: GlyTheme.coral), label: 'Today'),
-                      NavigationDestination(icon: Icon(Icons.mic_none), selectedIcon: Icon(Icons.mic, color: GlyTheme.coral), label: 'Ask Cadie'),
-                      NavigationDestination(icon: Icon(Icons.restaurant_outlined), selectedIcon: Icon(Icons.restaurant, color: GlyTheme.coral), label: 'Meals'),
-                      NavigationDestination(icon: Icon(Icons.fitness_center_outlined), selectedIcon: Icon(Icons.fitness_center, color: GlyTheme.coral), label: 'Exercise'),
-                      NavigationDestination(icon: Icon(Icons.grid_view_outlined), selectedIcon: Icon(Icons.grid_view, color: GlyTheme.coral), label: 'Care'),
-                    ],
+                  bottomNavigationBar: SafeArea(
+                    top: false,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                      child: Container(
+                        height: 64,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        decoration: BoxDecoration(
+                          color: _dark ? const Color(0xFF1E222D) : GlyTheme.lightInk,
+                          borderRadius: BorderRadius.circular(32),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.14),
+                              blurRadius: 18,
+                              offset: const Offset(0, 6),
+                            ),
+                          ],
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceAround,
+                          children: [
+                            _navItem(0, Icons.home_rounded, 'Today'),
+                            _navItem(1, Icons.mic_rounded, 'Cadie'),
+                            _navItem(2, Icons.restaurant_rounded, 'Meals'),
+                            _navItem(3, Icons.fitness_center_rounded, 'Move'),
+                            _navItem(4, Icons.grid_view_rounded, 'Care'),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
                 ),
+    );
+  }
+
+  Widget _navItem(int idx, IconData icon, String label) {
+    final active = _tabIndex == idx;
+    return GestureDetector(
+      onTap: () => setState(() => _tabIndex = idx),
+      behavior: HitTestBehavior.opaque,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: EdgeInsets.symmetric(horizontal: active ? 14 : 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: active ? GlyTheme.coral : Colors.transparent,
+          borderRadius: BorderRadius.circular(24),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 20, color: active ? Colors.white : Colors.white70),
+            if (active) ...[
+              const SizedBox(width: 6),
+              Text(label, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12.5)),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

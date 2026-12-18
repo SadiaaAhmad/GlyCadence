@@ -648,48 +648,134 @@ class _NotificationsPage extends StatefulWidget {
 }
 
 class _NotificationsPageState extends State<_NotificationsPage> {
-  bool _enabled = true;
+  NotificationPrefs _prefs = const NotificationPrefs();
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final p = await NotificationService.instance.loadPrefs();
+    if (mounted) {
+      setState(() {
+        _prefs = p;
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _update(NotificationPrefs next) async {
+    setState(() => _prefs = next);
+    await NotificationService.instance.saveAndApplyPrefs(next);
+    if (mounted) {
+      showGlyToast(
+        context,
+        next.enabled ? 'Notification alerts updated.' : 'All notifications turned off.',
+        isSuccess: next.enabled,
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Notification Alerts')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Card(
-            child: SwitchListTile(
-              title: const Text('Daily Care Reminders', style: TextStyle(fontWeight: FontWeight.w700)),
-              subtitle: const Text('Morning (8:00 AM), Mid-Day (1:30 PM), Evening Meds (8:30 PM), Night (9:30 PM)'),
-              value: _enabled,
-              onChanged: (v) async {
-                setState(() => _enabled = v);
-                if (v) {
-                  await NotificationService.instance.scheduleDailyCareReminders();
-                } else {
-                  await NotificationService.instance.cancelAll();
-                }
-              },
+      body: _loading
+          ? const Center(child: CircularProgressIndicator(color: GlyTheme.coral))
+          : SafeArea(
+              top: false,
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 48),
+                children: [
+                  Card(
+                    child: SwitchListTile(
+                      title: const Text('All Care Notifications', style: TextStyle(fontWeight: FontWeight.w700)),
+                      subtitle: const Text('Turn phone notification bar alerts on or off'),
+                      activeThumbColor: GlyTheme.coral,
+                      value: _prefs.enabled,
+                      onChanged: (v) => _update(NotificationPrefs(
+                        enabled: v,
+                        mealAlerts: _prefs.mealAlerts,
+                        sugarMedChecks: _prefs.sugarMedChecks,
+                        nightHealthSummary: _prefs.nightHealthSummary,
+                      )),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Card(
+                    child: Column(
+                      children: [
+                        SwitchListTile(
+                          title: const Text('Meal Alerts', style: TextStyle(fontWeight: FontWeight.w600)),
+                          subtitle: const Text('Morning (8:15 AM), Lunch (1:00 PM) & Dinner (7:45 PM)'),
+                          activeThumbColor: GlyTheme.coral,
+                          value: _prefs.enabled && _prefs.mealAlerts,
+                          onChanged: _prefs.enabled
+                              ? (v) => _update(NotificationPrefs(
+                                    enabled: _prefs.enabled,
+                                    mealAlerts: v,
+                                    sugarMedChecks: _prefs.sugarMedChecks,
+                                    nightHealthSummary: _prefs.nightHealthSummary,
+                                  ))
+                              : null,
+                        ),
+                        const Divider(height: 1),
+                        SwitchListTile(
+                          title: const Text('Sugar & Medicine Checks', style: TextStyle(fontWeight: FontWeight.w600)),
+                          subtitle: const Text('Morning (8:00 AM), Mid-Day (1:30 PM) & Evening Meds (8:30 PM)'),
+                          activeThumbColor: GlyTheme.coral,
+                          value: _prefs.enabled && _prefs.sugarMedChecks,
+                          onChanged: _prefs.enabled
+                              ? (v) => _update(NotificationPrefs(
+                                    enabled: _prefs.enabled,
+                                    mealAlerts: _prefs.mealAlerts,
+                                    sugarMedChecks: v,
+                                    nightHealthSummary: _prefs.nightHealthSummary,
+                                  ))
+                              : null,
+                        ),
+                        const Divider(height: 1),
+                        SwitchListTile(
+                          title: const Text('End-of-Night Health Summary', style: TextStyle(fontWeight: FontWeight.w600)),
+                          subtitle: const Text('Nightly 10:00 PM recap & bedtime sugar check'),
+                          activeThumbColor: GlyTheme.coral,
+                          value: _prefs.enabled && _prefs.nightHealthSummary,
+                          onChanged: _prefs.enabled
+                              ? (v) => _update(NotificationPrefs(
+                                    enabled: _prefs.enabled,
+                                    mealAlerts: _prefs.mealAlerts,
+                                    sugarMedChecks: _prefs.sugarMedChecks,
+                                    nightHealthSummary: v,
+                                  ))
+                              : null,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(backgroundColor: GlyTheme.coral),
+                    onPressed: _prefs.enabled
+                        ? () async {
+                            await NotificationService.instance.showInstantAlert(
+                              id: 777,
+                              title: 'GlyCadence Check-In',
+                              body: 'Time to log your sugar & check today\'s personalized meal plan!',
+                            );
+                            if (context.mounted) {
+                              showGlyToast(context, 'Popup sent to your phone notification bar!', isSuccess: true);
+                            }
+                          }
+                        : null,
+                    icon: const Icon(Icons.notifications_active, color: Colors.white),
+                    label: const Text('Send Test Popup Now', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+                  ),
+                ],
+              ),
             ),
-          ),
-          const SizedBox(height: 12),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(backgroundColor: GlyTheme.coral),
-            onPressed: () async {
-              await NotificationService.instance.showInstantAlert(
-                id: 777,
-                title: 'GlyCadence Reminder Active',
-                body: 'Daily sugar check-ins & urgent safety alerts are ready on your phone!',
-              );
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Test notification sent!')));
-              }
-            },
-            icon: const Icon(Icons.notifications_active, color: Colors.white),
-            label: const Text('Send Test Notification Now', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
-          ),
-        ],
-      ),
     );
   }
 }
