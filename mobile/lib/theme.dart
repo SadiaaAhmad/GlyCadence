@@ -18,6 +18,25 @@ class GlyTheme {
   static const Color darkInk = Color(0xFFF4F4F5);
   static const Color darkMuted = Color(0xFF94A3B8);
 
+  static InputDecorationTheme _inputTheme(Color border, Color fill) => InputDecorationTheme(
+        filled: true,
+        fillColor: fill,
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: border),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: border),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: coral, width: 1.5),
+        ),
+      );
+
   static ThemeData light() => ThemeData(
         useMaterial3: true,
         brightness: Brightness.light,
@@ -28,11 +47,19 @@ class GlyTheme {
           primary: coral,
           surface: lightCard,
         ),
+        inputDecorationTheme: _inputTheme(lightBorder, lightBg),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          ),
+        ),
         cardTheme: CardThemeData(
           color: lightCard,
           elevation: 0,
+          margin: EdgeInsets.zero,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
+            borderRadius: BorderRadius.circular(16),
             side: const BorderSide(color: lightBorder),
           ),
         ),
@@ -54,11 +81,19 @@ class GlyTheme {
           primary: coral,
           surface: darkCard,
         ),
+        inputDecorationTheme: _inputTheme(darkBorder, darkBg),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          ),
+        ),
         cardTheme: CardThemeData(
           color: darkCard,
           elevation: 0,
+          margin: EdgeInsets.zero,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
+            borderRadius: BorderRadius.circular(16),
             side: const BorderSide(color: darkBorder),
           ),
         ),

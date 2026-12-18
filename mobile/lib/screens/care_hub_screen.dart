@@ -3,6 +3,7 @@ import '../services/api_client.dart';
 import '../services/notification_service.dart';
 import '../services/voice_service.dart';
 import '../theme.dart';
+import '../widgets/ui_states.dart';
 import '../widgets/verification_card.dart';
 
 class CareHubScreen extends StatelessWidget {
@@ -27,49 +28,103 @@ class CareHubScreen extends StatelessWidget {
     required this.onProfileChanged,
   });
 
+  String _initials(String name) {
+    final parts = name.trim().split(RegExp(r'\s+'));
+    if (parts.isEmpty || parts.first.isEmpty) return 'P';
+    if (parts.length == 1) return parts.first[0].toUpperCase();
+    return (parts[0][0] + parts[1][0]).toUpperCase();
+  }
+
+  Future<void> _confirmLogout(BuildContext context) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Sign Out?'),
+        content: const Text('You can sign back in anytime with your email and password.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: GlyTheme.coral),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Sign Out', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) onLogout();
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       children: [
-        const Text('Care Tools & Alerts', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
-        const SizedBox(height: 12),
-        _hubTile(context, Icons.medication_outlined, 'Medicines (Dose Diary)', 'RAG suggestions, dose tracking & doctor disclaimer', () {
+        // Profile Card
+        Card(
+          child: ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            leading: CircleAvatar(
+              radius: 22,
+              backgroundColor: GlyTheme.coral.withValues(alpha: 0.16),
+              child: Text(_initials(patientName), style: const TextStyle(color: GlyTheme.coral, fontWeight: FontWeight.w800)),
+            ),
+            title: Text(patientName, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+            subtitle: Text('Tap to edit display name', style: Theme.of(context).textTheme.bodySmall),
+            trailing: const Icon(Icons.edit_outlined, size: 18),
+            onTap: () => _editNameDialog(context),
+          ),
+        ),
+        const SizedBox(height: 18),
+
+        // Care Tools Section
+        const GlySectionHeader(title: 'Care Tools'),
+        _hubTile(context, Icons.medication_outlined, 'Medicines', 'Dose diary & RAG suggestions', () {
           Navigator.push(context, MaterialPageRoute(builder: (_) => _MedicinesPage(api: api, voice: voice, patientId: patientId)));
         }),
-        _hubTile(context, Icons.favorite_border, 'Wellbeing (Talk to Kindred)', 'Mental health & symptom chat saved for your doctor', () {
+        _hubTile(context, Icons.favorite_border, 'Wellbeing', 'Talk to Kindred & log mood', () {
           Navigator.push(context, MaterialPageRoute(builder: (_) => _WellbeingPage(api: api, voice: voice, patientId: patientId)));
         }),
-        _hubTile(context, Icons.nights_stay_outlined, 'Ramadan Fasting Safety', 'Personalized risk check & allergy-safe Suhoor/Iftar', () {
+        _hubTile(context, Icons.nights_stay_outlined, 'Ramadan Safety', 'Fasting risk & Suhoor/Iftar plan', () {
           Navigator.push(context, MaterialPageRoute(builder: (_) => _RamadanPage(api: api, patientId: patientId)));
         }),
-        _hubTile(context, Icons.assignment_outlined, 'Doctor Visit Report', 'Glucose, meds, exercise & mental wellbeing summary', () {
+        _hubTile(context, Icons.assignment_outlined, 'Doctor Report', 'Summary & visit questions', () {
           Navigator.push(context, MaterialPageRoute(builder: (_) => _VisitReportPage(api: api, patientId: patientId)));
         }),
-        _hubTile(context, Icons.notifications_active_outlined, 'Notification Alerts & Reminders', 'Schedule Morning, Mid-Day, Night & Med alerts', () {
-          Navigator.push(context, MaterialPageRoute(builder: (_) => const _NotificationsPage()));
-        }),
-        const Divider(height: 24),
+
+        const SizedBox(height: 14),
+        const GlySectionHeader(title: 'Settings & Support'),
         Card(
           child: Column(
             children: [
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.notifications_active_outlined, color: GlyTheme.coral),
+                title: const Text('Notifications & Reminders', style: TextStyle(fontWeight: FontWeight.w600)),
+                trailing: const Icon(Icons.chevron_right, size: 20),
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const _NotificationsPage())),
+              ),
+              const Divider(height: 1),
               SwitchListTile(
+                dense: true,
                 title: const Text('Dark Mode', style: TextStyle(fontWeight: FontWeight.w600)),
                 secondary: Icon(isDark ? Icons.dark_mode : Icons.light_mode),
                 value: isDark,
                 onChanged: (_) => onToggleTheme(),
               ),
+              const Divider(height: 1),
               ListTile(
-                leading: const Icon(Icons.person_outline),
-                title: Text(patientName, style: const TextStyle(fontWeight: FontWeight.w600)),
-                subtitle: Text('Server: ${api.baseUrl}', style: const TextStyle(fontSize: 12)),
-                trailing: const Icon(Icons.edit, size: 18),
-                onTap: () => _editNameDialog(context),
+                dense: true,
+                leading: const Icon(Icons.help_outline),
+                title: const Text('Help & FAQ', style: TextStyle(fontWeight: FontWeight.w600)),
+                trailing: const Icon(Icons.chevron_right, size: 20),
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const _HelpFaqPage())),
               ),
+              const Divider(height: 1),
               ListTile(
+                dense: true,
                 leading: const Icon(Icons.logout, color: GlyTheme.coral),
                 title: const Text('Sign Out', style: TextStyle(color: GlyTheme.coral, fontWeight: FontWeight.w700)),
-                onTap: onLogout,
+                onTap: () => _confirmLogout(context),
               ),
             ],
           ),
@@ -498,6 +553,58 @@ class _NotificationsPageState extends State<_NotificationsPage> {
             label: const Text('Send Test Notification Now', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _HelpFaqPage extends StatelessWidget {
+  const _HelpFaqPage();
+
+  static const _faqs = [
+    (
+      'How do I log my daily sugar?',
+      'On the Today tab, tap "Log Sugar". Choose Morning, Mid-Day, or Night, enter your glucose reading, mark your medicines, and tap Save.'
+    ),
+    (
+      'How does Voice Chat work?',
+      'Open the Ask Cadie tab and tap the microphone icon to speak. Toggle "Voice On" in the top-right to hear Cadie read every reply out loud.'
+    ),
+    (
+      'How do I know if AI advice is reliable?',
+      'Every AI recommendation includes a Verification card showing its confidence score, exact clinical sources (ADA/IDF-DAR), and a spoken walkthrough.'
+    ),
+    (
+      'Can I switch between profiles?',
+      'Yes — tap the Switch Account icon in the top-right corner of the app bar to switch between your private profile and pre-loaded demo profiles.'
+    ),
+    (
+      'Medical Safety Disclaimer',
+      'GlyCadence is a decision-support companion, not a substitute for your doctor. Always confirm medication changes with your clinician.'
+    ),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Help & FAQ')),
+      body: ListView.separated(
+        padding: const EdgeInsets.all(16),
+        itemCount: _faqs.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 8),
+        itemBuilder: (context, idx) {
+          final (q, a) = _faqs[idx];
+          return Card(
+            child: ExpansionTile(
+              shape: const Border(),
+              title: Text(q, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+              childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+              children: [
+                Text(a, style: const TextStyle(fontSize: 13, height: 1.45)),
+              ],
+            ),
+          );
+        },
       ),
     );
   }

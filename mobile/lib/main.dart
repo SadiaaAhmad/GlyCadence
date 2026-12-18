@@ -172,7 +172,12 @@ class _GlyCadenceAppState extends State<GlyCadenceApp> {
                     key: ValueKey(_api.activePatientId),
                     index: _tabIndex,
                     children: [
-                      TodayScreen(api: _api, patientId: _api.activePatientId!, patientName: _patientName),
+                      TodayScreen(
+                        api: _api,
+                        patientId: _api.activePatientId!,
+                        patientName: _patientName,
+                        onNavigateTab: (idx) => setState(() => _tabIndex = idx),
+                      ),
                       AskCadieScreen(api: _api, voice: _voice, patientId: _api.activePatientId!),
                       MealsScreen(api: _api, voice: _voice, patientId: _api.activePatientId!),
                       ExerciseScreen(api: _api, voice: _voice, patientId: _api.activePatientId!),

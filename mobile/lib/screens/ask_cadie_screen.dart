@@ -118,11 +118,22 @@ class _AskCadieScreenState extends State<AskCadieScreen> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+          padding: const EdgeInsets.fromLTRB(16, 10, 12, 6),
           child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('Ask Cadie (RAG + Voice)', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+              const Text('Ask Cadie', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+              const Spacer(),
+              TextButton.icon(
+                onPressed: _sending
+                    ? null
+                    : () => setState(() {
+                          _sessionId = null;
+                          _messages = [];
+                        }),
+                icon: const Icon(Icons.add_comment_outlined, size: 16),
+                label: const Text('New', style: TextStyle(fontSize: 12.5)),
+              ),
+              const SizedBox(width: 4),
               FilterChip(
                 selected: _voiceAutoSpeak,
                 label: Text(_voiceAutoSpeak ? 'Voice On' : 'Voice Off', style: const TextStyle(fontSize: 12)),

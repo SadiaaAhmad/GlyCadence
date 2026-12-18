@@ -18,6 +18,8 @@ class _AuthScreenState extends State<AuthScreen> {
   late final TextEditingController _serverCtrl;
   bool _isRegister = false;
   bool _busy = false;
+  bool _obscurePass = true;
+  bool _rememberMe = true;
   bool _showServer = false;
   String? _error;
 
@@ -38,8 +40,12 @@ class _AuthScreenState extends State<AuthScreen> {
   Future<void> _submit() async {
     final email = _emailCtrl.text.trim();
     final pass = _passCtrl.text;
-    if (email.isEmpty || pass.isEmpty) {
-      setState(() => _error = 'Please enter your email and password.');
+    if (email.isEmpty || !email.contains('@')) {
+      setState(() => _error = 'Please enter a valid email address.');
+      return;
+    }
+    if (pass.length < 6) {
+      setState(() => _error = 'Password must be at least 6 characters.');
       return;
     }
     setState(() {
@@ -64,6 +70,26 @@ class _AuthScreenState extends State<AuthScreen> {
     }
   }
 
+  void _showForgotPasswordDialog() {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Reset Password'),
+        content: const Text(
+          'Your GlyCadence account is stored locally on your backend server. '
+          'If you forgot your password, you can create a new account or ask your clinic administrator to reset it.',
+        ),
+        actions: [
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: GlyTheme.coral),
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Got it', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -79,8 +105,8 @@ class _AuthScreenState extends State<AuthScreen> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Image.asset('assets/images/glycadence-logo.png', height: 84),
-                      const SizedBox(height: 12),
+                      Image.asset('assets/images/glycadence-logo.png', height: 76),
+                      const SizedBox(height: 10),
                       RichText(
                         text: TextSpan(
                           style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
@@ -91,33 +117,59 @@ class _AuthScreenState extends State<AuthScreen> {
                         ),
                       ),
                       const SizedBox(height: 4),
-                      Text('Your daily diabetes & wellbeing companion',
-                          style: Theme.of(context).textTheme.bodySmall, textAlign: TextAlign.center),
+                      Text(
+                        _isRegister ? 'Create your personal care account' : 'Sign in to your daily companion',
+                        style: Theme.of(context).textTheme.bodySmall,
+                        textAlign: TextAlign.center,
+                      ),
                       const SizedBox(height: 20),
                       TextField(
                         controller: _emailCtrl,
                         keyboardType: TextInputType.emailAddress,
+                        textInputAction: TextInputAction.next,
                         decoration: const InputDecoration(
                           labelText: 'Email',
-                          border: OutlineInputBorder(),
+                          prefixIcon: Icon(Icons.email_outlined, size: 18),
                         ),
                       ),
                       const SizedBox(height: 12),
                       TextField(
                         controller: _passCtrl,
-                        obscureText: true,
-                        decoration: const InputDecoration(
+                        obscureText: _obscurePass,
+                        textInputAction: TextInputAction.done,
+                        onSubmitted: (_) => _submit(),
+                        decoration: InputDecoration(
                           labelText: 'Password',
-                          border: OutlineInputBorder(),
+                          prefixIcon: const Icon(Icons.lock_outline, size: 18),
+                          suffixIcon: IconButton(
+                            icon: Icon(_obscurePass ? Icons.visibility_off : Icons.visibility, size: 18),
+                            onPressed: () => setState(() => _obscurePass = !_obscurePass),
+                          ),
                         ),
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          Checkbox(
+                            value: _rememberMe,
+                            activeColor: GlyTheme.coral,
+                            onChanged: (v) => setState(() => _rememberMe = v ?? true),
+                          ),
+                          const Text('Remember me', style: TextStyle(fontSize: 12.5)),
+                          const Spacer(),
+                          if (!_isRegister)
+                            TextButton(
+                              onPressed: _showForgotPasswordDialog,
+                              child: const Text('Forgot password?', style: TextStyle(fontSize: 12.5)),
+                            ),
+                        ],
+                      ),
                       Align(
                         alignment: Alignment.centerRight,
                         child: TextButton.icon(
                           onPressed: () => setState(() => _showServer = !_showServer),
-                          icon: const Icon(Icons.dns_outlined, size: 16),
-                          label: Text(_showServer ? 'Hide Server URL' : 'Server URL (USB / Wi-Fi)'),
+                          icon: const Icon(Icons.dns_outlined, size: 15),
+                          label: Text(_showServer ? 'Hide Server URL' : 'Server URL', style: const TextStyle(fontSize: 12)),
                         ),
                       ),
                       if (_showServer) ...[
@@ -126,7 +178,6 @@ class _AuthScreenState extends State<AuthScreen> {
                           decoration: const InputDecoration(
                             labelText: 'Backend API URL',
                             helperText: 'USB adb reverse: http://127.0.0.1:8010',
-                            border: OutlineInputBorder(),
                           ),
                         ),
                         const SizedBox(height: 12),
@@ -139,30 +190,35 @@ class _AuthScreenState extends State<AuthScreen> {
                             color: GlyTheme.coral.withValues(alpha: 0.12),
                             borderRadius: BorderRadius.circular(10),
                           ),
-                          child: Text(_error!, style: const TextStyle(color: GlyTheme.coral, fontSize: 12)),
+                          child: Text(_error!, style: const TextStyle(color: GlyTheme.coral, fontSize: 12.5)),
                         ),
                         const SizedBox(height: 12),
                       ],
                       SizedBox(
                         width: double.infinity,
-                        height: 48,
+                        height: 46,
                         child: FilledButton(
                           style: FilledButton.styleFrom(backgroundColor: GlyTheme.coral),
                           onPressed: _busy ? null : _submit,
                           child: _busy
                               ? const SizedBox(
-                                  height: 20,
-                                  width: 20,
+                                  height: 18,
+                                  width: 18,
                                   child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                                 )
-                              : Text(_isRegister ? 'Create Account' : 'Sign In',
-                                  style: const TextStyle(fontWeight: FontWeight.w700, color: Colors.white)),
+                              : Text(
+                                  _isRegister ? 'Create Account' : 'Sign In',
+                                  style: const TextStyle(fontWeight: FontWeight.w700, color: Colors.white),
+                                ),
                         ),
                       ),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 8),
                       TextButton(
-                        onPressed: () => setState(() => _isRegister = !_isRegister),
-                        child: Text(_isRegister ? 'Already have an account? Sign In' : 'New user? Create Account'),
+                        onPressed: () => setState(() {
+                          _isRegister = !_isRegister;
+                          _error = null;
+                        }),
+                        child: Text(_isRegister ? 'Already have an account? Sign In' : 'New here? Create Account'),
                       ),
                     ],
                   ),
