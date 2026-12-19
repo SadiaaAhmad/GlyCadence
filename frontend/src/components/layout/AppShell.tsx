@@ -26,7 +26,7 @@ const PRIMARY_TABS = [
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { activePatient, dark, toggleDark } = usePatientContext();
+  const { patients, activePatient, activePatientId, setActivePatientId, dark, toggleDark } = usePatientContext();
 
   const isTabActive = (href: string) => {
     if (href === "/") return pathname === "/" || pathname === "/dashboard";
@@ -70,6 +70,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </nav>
 
         <div className="mt-6 space-y-3 border-t border-[var(--border-clay)] pt-4">
+          {patients.length > 1 && (
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                Active Profile
+              </label>
+              <select
+                value={activePatientId}
+                onChange={(e) => setActivePatientId(e.target.value)}
+                className="w-full rounded-[12px] border border-[var(--border-clay)] bg-[var(--bg-page)] px-2.5 py-2 text-xs font-semibold"
+              >
+                {patients.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.display_name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           {activePatient && (
             <Link
               href="/settings"
