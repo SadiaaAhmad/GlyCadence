@@ -99,8 +99,19 @@ def ensure_global_knowledge_indexed(db: Session, *, force: bool = False) -> int:
     return inserted
 
 
+import time as _time
+
+_PATIENT_SYNC_COOLDOWN: dict[str, float] = {}
+
+
 def sync_patient_rag_index(db: Session, patient: Patient) -> int:
     """Re-index this patient's live private records under scope='patient' & patient_id=patient.id."""
+    pid_key = str(patient.id)
+    now_mono = _time.monotonic()
+    last_sync = _PATIENT_SYNC_COOLDOWN.get(pid_key)
+    if last_sync is not None and (now_mono - last_sync) < 30.0:
+        return 0
+    _PATIENT_SYNC_COOLDOWN[pid_key] = now_mono
     ensure_rag_table(db)
     now_utc = datetime.now(timezone.utc)
 

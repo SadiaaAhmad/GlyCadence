@@ -753,6 +753,11 @@ def compute_idf_dar_risk(
     }
 
 
+import time as _time
+
+_RAMADAN_AI_CACHE: dict[tuple, tuple[float, dict[str, Any]]] = {}
+
+
 def run_roza_guide_agent(
     db: Session,
     patient: Patient,
@@ -840,6 +845,17 @@ def run_roza_guide_agent(
         else "Gentle hydration + balanced protein & complex carbs"
     )
 
+    _r_cache_key = (
+        str(patient.id),
+        str(readings[-1].id) if readings else "none",
+        len(medications),
+        is_veg,
+        tuple(sorted(str(x).lower() for x in restrictions)),
+    )
+    _cached_r = _RAMADAN_AI_CACHE.get(_r_cache_key)
+    if _cached_r and (_time.monotonic() - _cached_r[0]) < 900.0:
+        return _cached_r[1]
+
     # Personalize Suhoor & Iftar dynamically via Gemini based on actual glucose track
     from app.agents.llm import _is_gemini_key_usable, synthesize_plain_text
     from app.core.config import get_settings
@@ -918,7 +934,7 @@ def run_roza_guide_agent(
             "check_times": ["Mid-day", "Pre-Iftar", "2 hours post-Iftar"],
         }
     ]
-    return AgentResult(
+    res_out = AgentResult(
         agent="fasting",
         helper_name="Roza Guide",
         status="ok",
@@ -927,6 +943,8 @@ def run_roza_guide_agent(
         needs_clinician=idf["risk_tier"] in ("moderate", "high"),
         data_used={"city": city, "hypo_days": hypo_days},
     ).to_dict()
+    _RAMADAN_AI_CACHE[_r_cache_key] = (_time.monotonic(), res_out)
+    return res_out
 
 
 # ---------------------------------------------------------------------------

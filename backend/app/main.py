@@ -34,13 +34,13 @@ async def lifespan(_: FastAPI):
         import app.models  # noqa: F401
         from app.core.database import Base, get_engine
         from app.rag.vector_store import ensure_global_knowledge_indexed
-        from app.services.food_catalog import ensure_food_and_recipe_catalog
+        from app.services.synthetic_seed import ensure_v2_demo_environment
 
         engine = get_engine()
         if engine is not None:
             Base.metadata.create_all(bind=engine)
             with Session(bind=engine) as db:
-                ensure_food_and_recipe_catalog(db)
+                ensure_v2_demo_environment(db)
                 ensure_global_knowledge_indexed(db)
     except Exception as exc:
         logger.warning("Startup DB bootstrap skipped: %s", exc)
@@ -81,7 +81,9 @@ async def unhandled_exception_handler(_: Request, exc: Exception) -> JSONRespons
 
 app.include_router(health_router, prefix="/api/v1")
 
-_IMAGES_DIR = Path(__file__).resolve().parents[2] / "frontend" / "public" / "images"
+_STATIC_IMAGES_DIR = Path(__file__).resolve().parent / "static" / "images"
+_FRONTEND_IMAGES_DIR = Path(__file__).resolve().parents[2] / "frontend" / "public" / "images"
+_IMAGES_DIR = _STATIC_IMAGES_DIR if _STATIC_IMAGES_DIR.exists() else _FRONTEND_IMAGES_DIR
 if _IMAGES_DIR.exists():
     app.mount("/images", StaticFiles(directory=str(_IMAGES_DIR)), name="images")
 app.include_router(auth_router, prefix="/api/v1")

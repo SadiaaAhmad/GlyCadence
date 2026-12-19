@@ -330,6 +330,14 @@ def get_recipe_detail(
     )
 
 
+import time as _time
+import threading as _threading
+
+_MEAL_PLAN_CACHE: dict[tuple, tuple[float, dict]] = {}
+_MEAL_PLAN_LOCK = _threading.Lock()
+_MEAL_PLAN_TTL_SEC = 900.0  # 15 minutes (invalidates automatically when a new reading/meal is logged)
+
+
 @router.get("/patients/{patient_id}/meals/plan", response_model=MealPlanResponse)
 def get_patient_meal_plan(
     patient_id: uuid.UUID,
@@ -345,6 +353,20 @@ def get_patient_meal_plan(
     # Evaluate patient's meals & glucose track to personalize slots and recipe ranking
     meals = list(db.scalars(select(Meal).where(Meal.patient_id == patient.id).order_by(Meal.logged_at.desc())).all())
     readings = list(db.scalars(select(GlucoseReading).where(GlucoseReading.patient_id == patient.id).order_by(GlucoseReading.recorded_at.asc())).all())
+    is_veg_key = bool(prefs.vegetarian) if prefs else False
+    restr_key = tuple(sorted(str(x).lower() for x in (patient.dietary_restrictions or [])))
+    cache_key = (
+        str(patient.id),
+        str(readings[-1].id) if readings else "none",
+        str(meals[0].id) if meals else "none",
+        is_veg_key,
+        restr_key,
+    )
+    now_ts = _time.monotonic()
+    with _MEAL_PLAN_LOCK:
+        cached = _MEAL_PLAN_CACHE.get(cache_key)
+        if cached and (now_ts - cached[0]) < _MEAL_PLAN_TTL_SEC:
+            return cached[1]
     cgm_points, _, _ = resolve_single_device_cgm_points(readings)
     evals = evaluate_meal_responses(meals, cgm_points, allowed_provenances=frozenset({"native", "dataset_documented"}))
     eval_by_id = {e.meal_id: e for e in evals}
@@ -591,12 +613,15 @@ def get_patient_meal_plan(
         vegetarian=is_veg,
         latest_glucose_mg_dl=latest_val,
     )
-    return {
+    result_payload = {
         "patient_id": str(patient.id),
         "glucose_analysis": glucose_analysis,
         "slots": [s.model_dump() for s in slots_out],
         "verification": verification,
     }
+    with _MEAL_PLAN_LOCK:
+        _MEAL_PLAN_CACHE[cache_key] = (_time.monotonic(), result_payload)
+    return result_payload
 
 
 @router.get("/patients/{patient_id}/meals/{meal_id}", response_model=MealDetailOut)
