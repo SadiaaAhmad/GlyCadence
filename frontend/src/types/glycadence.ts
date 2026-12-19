@@ -152,6 +152,7 @@ export interface RecipeOut {
   image_is_illustration: boolean;
   tags: string[];
   guidance_note: string;
+  fit_note?: string | null;
   ingredients: IngredientItem[];
   nutrition: RecipeNutrition;
 }
@@ -206,6 +207,7 @@ export interface RagVerification {
 
 export interface MealPlanResponse {
   patient_id: string;
+  glucose_analysis?: string | null;
   slots: {
     slot: string;
     suggested_window: string;

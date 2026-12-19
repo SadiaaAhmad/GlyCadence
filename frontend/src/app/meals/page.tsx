@@ -168,8 +168,11 @@ export default function MealsPage() {
                     <img src={rec.image_url} alt={rec.name} className="h-32 w-full object-cover" />
                     <div className="p-3 space-y-1.5 flex-1 flex flex-col justify-between">
                       <div className="font-semibold text-xs line-clamp-2">{rec.name}</div>
+                      {rec.fit_note && (
+                        <div className="text-[11px] text-emerald-600 dark:text-emerald-400 line-clamp-2">{rec.fit_note}</div>
+                      )}
                       <div className="text-[11px] text-[var(--text-muted)]">
-                        {rec.nutrition.carbs_g}g carbs · {rec.nutrition.sugar_g}g sugar · {rec.nutrition.gl_band} GL
+                        {rec.nutrition.carbs_g}g carbs · {rec.nutrition.protein_g}g protein · {rec.nutrition.fat_g}g fat · {rec.nutrition.gl_band} GL
                       </div>
                     </div>
                   </Link>
