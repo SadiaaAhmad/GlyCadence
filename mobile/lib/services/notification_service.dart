@@ -30,16 +30,30 @@ class NotificationService {
   final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
   bool _initialized = false;
 
+  void _configureLocalTimeZone() {
+    tz.initializeTimeZones();
+    final offsetMs = DateTime.now().timeZoneOffset.inMilliseconds;
+    // Match the device's current UTC offset to a real IANA timezone (e.g. Asia/Karachi for UTC+5)
+    for (final loc in tz.timeZoneDatabase.locations.values) {
+      if (loc.currentTimeZone.offset == offsetMs) {
+        tz.setLocalLocation(loc);
+        return;
+      }
+    }
+    tz.setLocalLocation(tz.UTC);
+  }
+
   Future<void> init() async {
     if (_initialized || kIsWeb) return;
     try {
-      tz.initializeTimeZones();
+      _configureLocalTimeZone();
       const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
       const initSettings = InitializationSettings(android: androidSettings);
       await _plugin.initialize(initSettings);
 
       final androidImpl = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
       await androidImpl?.requestNotificationsPermission();
+      await androidImpl?.requestExactAlarmsPermission();
       _initialized = true;
     } catch (e) {
       debugPrint('Notification init skipped on this platform: $e');
@@ -102,7 +116,7 @@ class NotificationService {
       await _scheduleDaily(104, 20, 30, 'Evening Medicine Check', 'Have you taken your evening diabetes medicine?');
     }
     if (prefs.mealAlerts) {
-      await _scheduleDaily(201, 8, 15, 'Breakfast Time', 'See your personalized low-GL breakfast options in Meals.');
+      await _scheduleDaily(201, 8, 15, 'Breakfast Time', 'See your personalized breakfast options in Meals.');
       await _scheduleDaily(202, 13, 0, 'Lunch Guidance Ready', 'Check your personalized lunch plan based on today\'s sugar.');
       await _scheduleDaily(203, 19, 45, 'Dinner Reminder', 'Eating by 8:30 PM helps keep overnight sugar steady.');
     }
@@ -112,12 +126,11 @@ class NotificationService {
   }
 
   Future<void> _scheduleDaily(int id, int hour, int minute, String title, String body) async {
-    final nowLocal = DateTime.now();
-    var targetLocal = DateTime(nowLocal.year, nowLocal.month, nowLocal.day, hour, minute);
-    if (!targetLocal.isAfter(nowLocal)) {
-      targetLocal = targetLocal.add(const Duration(days: 1));
+    final now = tz.TZDateTime.now(tz.local);
+    var scheduled = tz.TZDateTime(tz.local, now.year, now.month, now.day, hour, minute);
+    if (!scheduled.isAfter(now)) {
+      scheduled = scheduled.add(const Duration(days: 1));
     }
-    final scheduledUtc = tz.TZDateTime.from(targetLocal.toUtc(), tz.UTC);
 
     const details = NotificationDetails(
       android: AndroidNotificationDetails(
@@ -133,14 +146,27 @@ class NotificationService {
         id,
         title,
         body,
-        scheduledUtc,
+        scheduled,
         details,
-        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
         uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
         matchDateTimeComponents: DateTimeComponents.time,
       );
-    } catch (e) {
-      debugPrint('Schedule reminder skipped: $e');
+    } catch (_) {
+      try {
+        await _plugin.zonedSchedule(
+          id,
+          title,
+          body,
+          scheduled,
+          details,
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
+          matchDateTimeComponents: DateTimeComponents.time,
+        );
+      } catch (e) {
+        debugPrint('Schedule reminder skipped: $e');
+      }
     }
   }
 

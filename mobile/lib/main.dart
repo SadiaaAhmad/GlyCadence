@@ -30,6 +30,7 @@ class _GlyCadenceAppState extends State<GlyCadenceApp> {
   bool _booting = true;
   bool _dark = false;
   int _tabIndex = 0;
+  String? _pendingCadiePrompt;
   String _patientName = 'Patient';
   List<Map<String, dynamic>> _patients = [];
 
@@ -177,8 +178,18 @@ class _GlyCadenceAppState extends State<GlyCadenceApp> {
                         patientId: _api.activePatientId!,
                         patientName: _patientName,
                         onNavigateTab: (idx) => setState(() => _tabIndex = idx),
+                        onAskCadie: (prompt) => setState(() {
+                          _pendingCadiePrompt = prompt;
+                          _tabIndex = 1;
+                        }),
                       ),
-                      AskCadieScreen(api: _api, voice: _voice, patientId: _api.activePatientId!),
+                      AskCadieScreen(
+                        api: _api,
+                        voice: _voice,
+                        patientId: _api.activePatientId!,
+                        pendingPrompt: _pendingCadiePrompt,
+                        onPromptConsumed: () => setState(() => _pendingCadiePrompt = null),
+                      ),
                       MealsScreen(api: _api, voice: _voice, patientId: _api.activePatientId!),
                       ExerciseScreen(api: _api, voice: _voice, patientId: _api.activePatientId!),
                       CareHubScreen(

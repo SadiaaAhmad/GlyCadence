@@ -11,6 +11,7 @@ class TodayScreen extends StatefulWidget {
   final String patientId;
   final String patientName;
   final ValueChanged<int>? onNavigateTab;
+  final ValueChanged<String>? onAskCadie;
 
   const TodayScreen({
     super.key,
@@ -18,6 +19,7 @@ class TodayScreen extends StatefulWidget {
     required this.patientId,
     required this.patientName,
     this.onNavigateTab,
+    this.onAskCadie,
   });
 
   @override
@@ -516,7 +518,9 @@ class _TodayScreenState extends State<TodayScreen> {
                 child: SizedBox(
                   height: 42,
                   child: OutlinedButton.icon(
-                    onPressed: () => widget.onNavigateTab?.call(1),
+                    onPressed: () => widget.onAskCadie?.call(
+                      'Explain my recent glucose trend, highs and lows, and what I should focus on today.',
+                    ),
                     icon: const Icon(Icons.mic_none, size: 18),
                     label: const Text('Ask Cadie', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
                   ),

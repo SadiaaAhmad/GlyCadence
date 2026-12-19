@@ -7,8 +7,17 @@ class AskCadieScreen extends StatefulWidget {
   final GlyApiClient api;
   final VoiceService voice;
   final String patientId;
+  final String? pendingPrompt;
+  final VoidCallback? onPromptConsumed;
 
-  const AskCadieScreen({super.key, required this.api, required this.voice, required this.patientId});
+  const AskCadieScreen({
+    super.key,
+    required this.api,
+    required this.voice,
+    required this.patientId,
+    this.pendingPrompt,
+    this.onPromptConsumed,
+  });
 
   @override
   State<AskCadieScreen> createState() => _AskCadieScreenState();
@@ -28,7 +37,23 @@ class _AskCadieScreenState extends State<AskCadieScreen> {
   @override
   void initState() {
     super.initState();
-    _loadSession();
+    _loadSession().then((_) => _consumePendingPrompt());
+  }
+
+  @override
+  void didUpdateWidget(covariant AskCadieScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.pendingPrompt != null && widget.pendingPrompt != oldWidget.pendingPrompt) {
+      _consumePendingPrompt();
+    }
+  }
+
+  void _consumePendingPrompt() {
+    final p = widget.pendingPrompt;
+    if (p != null && p.trim().isNotEmpty) {
+      widget.onPromptConsumed?.call();
+      _send(p);
+    }
   }
 
   @override
@@ -181,7 +206,10 @@ class _AskCadieScreenState extends State<AskCadieScreen> {
                   itemBuilder: (context, idx) {
                     final m = _messages[idx];
                     final isPatient = m['role'] == 'patient';
-                    final helpers = (m['helpers_used'] as List<dynamic>? ?? []).cast<String>();
+                    final helpers = (m['helpers_used'] as List<dynamic>? ?? [])
+                        .map((h) => h is Map ? (h['helper_name'] ?? h['agent'] ?? '').toString() : h.toString())
+                        .where((s) => s.isNotEmpty)
+                        .toList();
                     return Align(
                       alignment: isPatient ? Alignment.centerRight : Alignment.centerLeft,
                       child: Container(

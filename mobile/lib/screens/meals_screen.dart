@@ -95,7 +95,8 @@ class _MealsScreenState extends State<MealsScreen> {
       );
       _logDescCtrl.clear();
       _logSugarCtrl.clear();
-      if (mounted) showGlyToast(context, 'Meal logged to your history.', isSuccess: true);
+      if (mounted) showGlyToast(context, 'Meal logged — refreshing your personalized plan.', isSuccess: true);
+      await _loadPlan();
     } catch (_) {
       if (mounted) showGlyToast(context, 'Could not save meal.', isError: true);
     } finally {

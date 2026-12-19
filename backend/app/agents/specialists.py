@@ -795,14 +795,17 @@ def run_roza_guide_agent(
     def _score_fasting(r: Recipe) -> float:
         tags = {t.lower() for t in (r.tags or [])}
         score = 0.0
-        if r.slot in ("suhoor", "iftar"):
-            score -= 5.0
         if has_highs:
             if "low_gl" in tags or "high_fibre" in tags:
-                score -= 4.0
+                score -= 5.0
+            if r.slot == "suhoor":
+                score -= 1.0
         elif has_lows:
             if "high_protein" in tags or "steady" in tags:
-                score -= 4.0
+                score -= 5.0
+        else:
+            if r.slot in ("suhoor", "iftar"):
+                score -= 3.0
         if prefs and prefs.budget_tier == "low" and r.cost_tier == "low":
             score -= 2.0
         return score
@@ -817,16 +820,71 @@ def run_roza_guide_agent(
     else:
         glucose_summary = f"Based on your {patient.diabetes_type.upper()} profile"
 
+    suhoor_name = suhoor.name if suhoor else "Suhoor dalia + eggs"
+    suhoor_img = suhoor.image_url if suhoor else "/images/meals/omelette_roti.jpg"
+    suhoor_steps = list(suhoor.steps or []) if suhoor else []
+    suhoor_guidance = suhoor.guidance_note if suhoor else ""
     suhoor_why = (
         "Slow-release protein & fibre for steady daytime fasting"
         if has_lows
         else ("Low-GL Suhoor to prevent morning spikes" if has_highs else "Balanced Suhoor for steady energy")
     )
+
+    iftar_name = iftar.name if iftar else "1 date + chana chaat + chicken tikka"
+    iftar_img = iftar.image_url if iftar else "/images/meals/chana_chaat.jpg"
+    iftar_steps = list(iftar.steps or []) if iftar else []
+    iftar_guidance = iftar.guidance_note if iftar else ""
     iftar_why = (
         "Light, low-GL Iftar to avoid post-sunset spikes"
         if has_highs
         else "Gentle hydration + balanced protein & complex carbs"
     )
+
+    # Personalize Suhoor & Iftar dynamically via Gemini based on actual glucose track
+    from app.agents.llm import _is_gemini_key_usable, synthesize_plain_text
+    from app.core.config import get_settings
+
+    _r_settings = get_settings()
+    if _is_gemini_key_usable(_r_settings.gemini_api_key):
+        import json as _json
+        import re as _re
+
+        _img_map = {
+            "omelette_roti": "/images/meals/omelette_roti.jpg",
+            "daal_roti": "/images/meals/daal_roti.jpg",
+            "chana_chaat": "/images/meals/chana_chaat.jpg",
+            "chicken_tikka": "/images/meals/chicken_tikka.jpg",
+            "karahi_roti": "/images/meals/karahi_roti.jpg",
+        }
+        r_prompt = (
+            "You are a Pakistani diabetes clinician creating a personalized Ramadan Suhoor and Iftar plan.\n"
+            f"Patient: {patient.diabetes_type}, vegetarian={is_veg}, restrictions={restrictions or 'none'}, "
+            f"recent_avg={round(avg_v) if avg_v else 'unknown'} mg/dL, latest={round(latest_v) if latest_v else 'unknown'} mg/dL, "
+            f"highs={has_highs}, lows_or_hypo_med={has_lows}.\n"
+            "Pick authentic Pakistani Suhoor & Iftar specifically adapted to their glucose level "
+            "(if high: ultra-low-GL, no sugary drinks/fried pakoras; if low/hypo risk: slow complex carbs + protein).\n"
+            "Return STRICT JSON ONLY (no markdown fences): "
+            '{"suhoor":{"name":"...","why":"1 short line","guidance":"1 short tip","image_key":"omelette_roti|daal_roti","steps":["step 1","step 2","step 3"]},'
+            '"iftar":{"name":"...","why":"1 short line","guidance":"1 short tip","image_key":"chana_chaat|chicken_tikka|karahi_roti","steps":["step 1","step 2","step 3"]}}'
+        )
+        ok, raw_r, _ = synthesize_plain_text(r_prompt, api_key=_r_settings.gemini_api_key or "", model=_r_settings.gemini_model)
+        if ok and raw_r:
+            try:
+                parsed = _json.loads(_re.sub(r"^```(?:json)?|```$", "", raw_r.strip(), flags=_re.MULTILINE).strip())
+                if isinstance(parsed.get("suhoor"), dict) and parsed["suhoor"].get("name"):
+                    suhoor_name = str(parsed["suhoor"]["name"])
+                    suhoor_why = str(parsed["suhoor"].get("why", suhoor_why))
+                    suhoor_guidance = str(parsed["suhoor"].get("guidance", suhoor_guidance))
+                    suhoor_img = _img_map.get(str(parsed["suhoor"].get("image_key", "")), suhoor_img)
+                    suhoor_steps = [str(x) for x in (parsed["suhoor"].get("steps") or suhoor_steps)][:4]
+                if isinstance(parsed.get("iftar"), dict) and parsed["iftar"].get("name"):
+                    iftar_name = str(parsed["iftar"]["name"])
+                    iftar_why = str(parsed["iftar"].get("why", iftar_why))
+                    iftar_guidance = str(parsed["iftar"].get("guidance", iftar_guidance))
+                    iftar_img = _img_map.get(str(parsed["iftar"].get("image_key", "")), iftar_img)
+                    iftar_steps = [str(x) for x in (parsed["iftar"].get("steps") or iftar_steps)][:4]
+            except Exception:
+                pass
 
     findings = [
         SubAgentFinding(
@@ -846,17 +904,17 @@ def run_roza_guide_agent(
             "glucose_summary": glucose_summary,
             "break_fast_rules": idf["break_fast_rules"],
             "suhoor_recipe_id": str(suhoor.id) if suhoor else None,
-            "suhoor_name": suhoor.name if suhoor else "Suhoor dalia + eggs",
-            "suhoor_image_url": suhoor.image_url if suhoor else None,
+            "suhoor_name": suhoor_name,
+            "suhoor_image_url": suhoor_img,
             "suhoor_why": suhoor_why,
-            "suhoor_steps": list(suhoor.steps or []) if suhoor else [],
-            "suhoor_guidance": suhoor.guidance_note if suhoor else "",
+            "suhoor_steps": suhoor_steps,
+            "suhoor_guidance": suhoor_guidance,
             "iftar_recipe_id": str(iftar.id) if iftar else None,
-            "iftar_name": iftar.name if iftar else "1 date + chana chaat + chicken tikka",
-            "iftar_image_url": iftar.image_url if iftar else None,
+            "iftar_name": iftar_name,
+            "iftar_image_url": iftar_img,
             "iftar_why": iftar_why,
-            "iftar_steps": list(iftar.steps or []) if iftar else [],
-            "iftar_guidance": iftar.guidance_note if iftar else "",
+            "iftar_steps": iftar_steps,
+            "iftar_guidance": iftar_guidance,
             "check_times": ["Mid-day", "Pre-Iftar", "2 hours post-Iftar"],
         }
     ]

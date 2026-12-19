@@ -376,46 +376,163 @@ def get_patient_meal_plan(
     meds = list(db.scalars(select(Medication).where(Medication.patient_id == patient.id, Medication.is_active.is_(True))).all())
     has_sulfo = any("sulfonylurea" in (m.drug_class or "").lower() for m in meds)
 
-    # Dynamic slot reasons tailored to this patient's track
-    early_dinners = [eval_by_id[m.id].excursion_delta_mg_dl for m in meals if m.meal_type == "dinner" and m.logged_at.hour < 21 and m.id in eval_by_id and eval_by_id[m.id].excursion_delta_mg_dl is not None]
-    late_dinners = [eval_by_id[m.id].excursion_delta_mg_dl for m in meals if m.meal_type == "dinner" and m.logged_at.hour >= 21 and m.id in eval_by_id and eval_by_id[m.id].excursion_delta_mg_dl is not None]
-    if early_dinners and late_dinners:
-        dinner_reason = f"Your dinners before 9 pm rose +{mean(early_dinners):.0f} mg/dL on average vs +{mean(late_dinners):.0f} mg/dL after 9 pm"
-    elif has_highs:
-        dinner_reason = f"Recent readings reached {round(latest_val or avg_val or 180)} mg/dL — prioritized lighter, low-GL dinners before 8:30 pm"
-    else:
-        dinner_reason = "Eating dinner by 8:30 pm leaves 2–3 hours before sleep for steadier nights"
+    # Per-slot latest glucose analysis (morning 4-11h, midday 11-17h, evening/night 17-24h)
+    morning_vals = [float(r.glucose_mg_dl) for r in readings[-30:] if 4 <= r.recorded_at.hour < 11]
+    midday_vals = [float(r.glucose_mg_dl) for r in readings[-30:] if 11 <= r.recorded_at.hour < 17]
+    evening_vals = [float(r.glucose_mg_dl) for r in readings[-30:] if r.recorded_at.hour >= 17 or r.recorded_at.hour < 4]
+    slot_glucose = {
+        "breakfast": morning_vals[-1] if morning_vals else latest_val,
+        "lunch": midday_vals[-1] if midday_vals else latest_val,
+        "snack": midday_vals[-1] if midday_vals else latest_val,
+        "dinner": evening_vals[-1] if evening_vals else latest_val,
+    }
+    recent_logged = [m.description for m in meals[:6] if m.description]
 
-    if has_lows or has_sulfo:
-        breakfast_reason = "Steady protein + slow carbs to support morning medicines and prevent mid-morning dips"
-        lunch_reason = "Balanced daal/protein + moderate complex carbs for steady afternoon energy"
-        snack_reason = "Protein + fibre bridge to prevent late-afternoon drops before dinner"
-    elif has_highs:
-        breakfast_reason = "Low-sugar, high-protein breakfast to blunt morning rises"
-        lunch_reason = "Extra-low glycaemic load lunches paired with fibre to flatten afternoon spikes"
-        snack_reason = "Very low-carb, high-fibre snack options that keep post-snack sugar flat"
-    else:
-        breakfast_reason = "Higher-protein breakfast within 1–2 hours of waking supports steady mornings"
-        lunch_reason = "Measured carbs with daal/salad support steady afternoon curves"
-        snack_reason = "Light protein/fibre snack bridges the gap to dinner"
+    def _slot_state(val: float | None) -> str:
+        if val is None:
+            return "moderate"
+        if val < 80:
+            return "low"
+        if val >= 165:
+            return "high"
+        return "moderate"
+
+    def _slot_reason(slot_name: str, val: float | None) -> str:
+        st = _slot_state(val)
+        v_str = f"{round(val)} mg/dL" if val is not None else "baseline"
+        if st == "high":
+            return f"Your {slot_name} window sugar ({v_str}) is elevated — ultra-low-GL, high-protein Pakistani options."
+        if st == "low":
+            return f"Your {slot_name} window sugar ({v_str}) is on the lower side — steady protein + slow complex carbs."
+        return f"Your {slot_name} window sugar ({v_str}) is steady — balanced carbs, protein & fibre."
 
     slot_specs = [
-        ("breakfast", "8:00 AM – 9:00 AM", breakfast_reason),
-        ("lunch", "1:00 PM – 2:00 PM", lunch_reason),
-        ("snack", "4:30 PM – 5:30 PM", snack_reason),
-        ("dinner", "7:30 PM – 8:30 PM", dinner_reason),
+        ("breakfast", "8:00 AM – 9:00 AM", _slot_reason("breakfast", slot_glucose["breakfast"])),
+        ("lunch", "1:00 PM – 2:00 PM", _slot_reason("lunch", slot_glucose["lunch"])),
+        ("snack", "4:30 PM – 5:30 PM", _slot_reason("snack", slot_glucose["snack"])),
+        ("dinner", "7:30 PM – 8:30 PM", _slot_reason("dinner", slot_glucose["dinner"])),
     ]
 
-    def _score_recipe(ro: RecipeOut) -> float:
-        if has_highs:
-            s = ro.nutrition.estimated_gl * 2.0 + ro.nutrition.sugar_g - ro.nutrition.fibre_g * 0.8
-        elif has_lows or has_sulfo:
-            s = abs(ro.nutrition.carbs_g - 30.0) * 0.45 - ro.nutrition.protein_g * 0.6 - ro.nutrition.fibre_g * 0.5
+    from app.agents.llm import _is_gemini_key_usable, synthesize_plain_text
+    from app.agents.specialists import recipe_allowed_for_patient
+    from app.core.config import get_settings
+    from app.rag.reliability import verify_rag_recommendation
+    from app.rag.retriever import retrieve_hybrid
+
+    is_veg = bool(prefs.vegetarian) if prefs else False
+    restrictions = list(patient.dietary_restrictions or [])
+
+    _VALID_IMG = {
+        "omelette_roti": "/images/meals/omelette_roti.jpg",
+        "daal_roti": "/images/meals/daal_roti.jpg",
+        "chana_chaat": "/images/meals/chana_chaat.jpg",
+        "chicken_tikka": "/images/meals/chicken_tikka.jpg",
+        "biryani": "/images/meals/biryani.jpg",
+        "karahi_roti": "/images/meals/karahi_roti.jpg",
+    }
+
+    ai_slots: dict[str, list[RecipeOut]] = {}
+    settings = get_settings()
+    if _is_gemini_key_usable(settings.gemini_api_key):
+        import json as _json
+        import re as _re
+
+        prompt = (
+            "You are a Pakistani clinical nutritionist creating a personalized daily diabetic meal plan.\n"
+            f"Patient: {patient.diabetes_type}, vegetarian={is_veg}, restrictions={restrictions or 'none'}.\n"
+            f"Slot glucose levels: breakfast={slot_glucose['breakfast']} ({_slot_state(slot_glucose['breakfast'])}), "
+            f"lunch={slot_glucose['lunch']} ({_slot_state(slot_glucose['lunch'])}), "
+            f"snack={slot_glucose['snack']} ({_slot_state(slot_glucose['snack'])}), "
+            f"dinner={slot_glucose['dinner']} ({_slot_state(slot_glucose['dinner'])}).\n"
+            f"Recently logged meals (avoid repeating these): {recent_logged[:5] or 'none'}.\n"
+            "Generate 3 diverse, authentic Pakistani home-cooked diabetic-friendly meals for EACH slot (breakfast, lunch, snack, dinner). "
+            + ("STRICT: Vegetarian ONLY — zero chicken, beef, mutton, fish, tikka, seekh, or meat. " if is_veg else "")
+            + ("STRICT: Gluten-free ONLY — NEVER include roti, paratha, naan, chapati, wheat, atta, or bread (not even almond flour roti). " if any("gluten" in r.lower() for r in restrictions) else "")
+            + "If a slot's glucose is HIGH (>=165), make carbs_g <= 25 and sugar_g <= 4 with high protein & fibre. "
+            "If LOW (<80), include 30-40g slow complex carbs + protein to prevent dips. "
+            "If MODERATE, balance 25-35g carbs + protein + healthy fat.\n"
+            "Return STRICT JSON ONLY (no markdown fences) with keys 'breakfast', 'lunch', 'snack', 'dinner', each a list of 3 objects:\n"
+            '{"name":"...", "image_key":"omelette_roti|daal_roti|chana_chaat|chicken_tikka|biryani|karahi_roti", '
+            '"carbs_g":22, "sugar_g":3, "fibre_g":7, "protein_g":18, "fat_g":9, "kcal":290, "estimated_gl":8, '
+            '"fit_note":"1 concise line explaining why carbs/protein/fat suit their glucose", '
+            '"guidance_note":"1 short portion tip", '
+            '"ingredients":[{"name":"...", "grams":100}], "steps":["step 1","step 2","step 3"]}'
+        )
+        ok, raw_json, _ = synthesize_plain_text(prompt, api_key=settings.gemini_api_key or "", model=settings.gemini_model)
+        if ok and raw_json:
+            try:
+                cleaned = _re.sub(r"^```(?:json)?|```$", "", raw_json.strip(), flags=_re.MULTILINE).strip()
+                parsed = _json.loads(cleaned)
+                for sname in ("breakfast", "lunch", "snack", "dinner"):
+                    items = parsed.get(sname) or []
+                    built: list[RecipeOut] = []
+                    for idx, it in enumerate(items[:3]):
+                        nm_l = str(it.get("name", "")).lower()
+                        if is_veg and any(k in nm_l for k in ("chicken", "beef", "mutton", "fish", "tikka", "keema", "nihari", "seekh")):
+                            continue
+                        if any("gluten" in r.lower() for r in restrictions) and any(k in nm_l for k in ("roti", "paratha", "naan", "chapati", "wheat", "atta", "bread")):
+                            continue
+                        gl = float(it.get("estimated_gl", 10))
+                        gl_band = "low" if gl <= 10 else ("medium" if gl <= 19 else "high")
+                        img_key = str(it.get("image_key", "daal_roti"))
+                        built.append(
+                            RecipeOut(
+                                id=f"ai-{sname}-{idx}",
+                                slug=f"ai-{sname}-{idx}",
+                                name=str(it.get("name", "Pakistani Balanced Meal")),
+                                cuisine="Pakistani",
+                                slot=sname,
+                                cost_tier="moderate",
+                                prep_min=20,
+                                servings=1,
+                                steps=[str(st) for st in (it.get("steps") or [])][:5],
+                                image_url=_VALID_IMG.get(img_key, "/images/meals/daal_roti.jpg"),
+                                image_license="local",
+                                image_is_illustration=False,
+                                tags=[_slot_state(slot_glucose[sname]), "ai_personalized"],
+                                guidance_note=str(it.get("guidance_note", "")),
+                                fit_note=str(it.get("fit_note", "")),
+                                ingredients=[
+                                    IngredientOut(
+                                        name=str(ig.get("name", "")),
+                                        name_ur=None,
+                                        grams=float(ig.get("grams", 50)),
+                                        source_reference="USDA / Clinical AI Estimate",
+                                    )
+                                    for ig in (it.get("ingredients") or [])
+                                    if isinstance(ig, dict)
+                                ],
+                                nutrition=NutritionOut(
+                                    carbs_g=round(float(it.get("carbs_g", 24)), 1),
+                                    sugar_g=round(float(it.get("sugar_g", 3)), 1),
+                                    fibre_g=round(float(it.get("fibre_g", 6)), 1),
+                                    protein_g=round(float(it.get("protein_g", 16)), 1),
+                                    fat_g=round(float(it.get("fat_g", 8)), 1),
+                                    kcal=round(float(it.get("kcal", 310)), 1),
+                                    estimated_gl=round(gl, 1),
+                                    gl_band=gl_band,
+                                ),
+                            )
+                        )
+                    if built:
+                        ai_slots[sname] = built
+            except Exception:
+                ai_slots = {}
+
+    def _score_recipe_for_slot(ro: RecipeOut, slot_name: str) -> float:
+        st = _slot_state(slot_glucose[slot_name])
+        if st == "high":
+            s = ro.nutrition.estimated_gl * 2.4 + ro.nutrition.sugar_g * 1.5 - ro.nutrition.protein_g * 0.5 - ro.nutrition.fibre_g * 0.9
+        elif st == "low" or has_sulfo:
+            s = abs(ro.nutrition.carbs_g - 32.0) * 0.5 - ro.nutrition.protein_g * 0.6 - ro.nutrition.fibre_g * 0.5
         else:
-            s = ro.nutrition.estimated_gl - ro.nutrition.protein_g * 0.3 - ro.nutrition.fibre_g * 0.4
+            s = ro.nutrition.estimated_gl - ro.nutrition.protein_g * 0.35 - ro.nutrition.fibre_g * 0.4
         if prefs and prefs.budget_tier == "low" and ro.cost_tier == "low":
             s -= 3.0
-        # Personalize using past logged post-meal glucose excursions
+        # Avoid repeating meals logged very recently
+        for desc in recent_logged[:4]:
+            if ro.name.lower() in desc.lower() or desc.lower() in ro.name.lower():
+                s += 8.0
         for desc, deltas in excursion_by_name.items():
             if ro.name.lower() in desc or desc in ro.name.lower():
                 avg_d = mean(deltas)
@@ -425,35 +542,33 @@ def get_patient_meal_plan(
                     s += 6.0
         return s
 
-    from app.agents.specialists import recipe_allowed_for_patient
-    from app.rag.reliability import verify_rag_recommendation
-    from app.rag.retriever import retrieve_hybrid
-
-    is_veg = bool(prefs.vegetarian) if prefs else False
-    restrictions = list(patient.dietary_restrictions or [])
-
     slots_out: list[MealPlanSlotOut] = []
     for slot_name, win, reason in slot_specs:
-        slot_recipes = [
-            _serialize_recipe(r, ings_by_recipe)
-            for r in recipes
-            if r.slot == slot_name and recipe_allowed_for_patient(r, restrictions, is_veg=is_veg)
-        ]
-        slot_recipes.sort(key=_score_recipe)
-        for ro in slot_recipes[:4]:
-            n = ro.nutrition
-            if has_highs:
-                ro.fit_note = f"Low GL ({n.estimated_gl}) · {n.protein_g}g protein, {n.fat_g}g fat — gentle on elevated sugar."
-            elif has_lows or has_sulfo:
-                ro.fit_note = f"{n.protein_g}g protein + {n.carbs_g}g slow carbs — helps prevent sugar dips."
-            else:
-                ro.fit_note = f"Balanced {n.carbs_g}g carbs · {n.protein_g}g protein · {n.fat_g}g fat ({n.gl_band} GL)."
+        if slot_name in ai_slots:
+            chosen = ai_slots[slot_name]
+        else:
+            slot_recipes = [
+                _serialize_recipe(r, ings_by_recipe)
+                for r in recipes
+                if r.slot == slot_name and recipe_allowed_for_patient(r, restrictions, is_veg=is_veg)
+            ]
+            slot_recipes.sort(key=lambda r: _score_recipe_for_slot(r, slot_name))
+            chosen = slot_recipes[:3]
+            st = _slot_state(slot_glucose[slot_name])
+            for ro in chosen:
+                n = ro.nutrition
+                if st == "high":
+                    ro.fit_note = f"Low GL ({n.estimated_gl}) · {n.protein_g}g protein, {n.fat_g}g fat — gentle on elevated sugar."
+                elif st == "low":
+                    ro.fit_note = f"{n.protein_g}g protein + {n.carbs_g}g slow carbs — helps prevent sugar dips."
+                else:
+                    ro.fit_note = f"Balanced {n.carbs_g}g carbs · {n.protein_g}g protein · {n.fat_g}g fat ({n.gl_band} GL)."
         slots_out.append(
             MealPlanSlotOut(
                 slot=slot_name,
                 suggested_window=win,
                 reason_chip=reason,
-                recommended_recipes=slot_recipes[:4],
+                recommended_recipes=chosen,
             )
         )
 
@@ -626,8 +741,8 @@ def create_recipe_from_ingredients(
     all_foods = list(db.scalars(select(FoodItem)).all())
 
     raw_tokens = [
-        re.sub(r"^(and|fresh|some|a|an)\s+", "", t.strip().lower()).strip()
-        for t in re.split(r"[,;\n]+", payload.ingredients_text)
+        re.sub(r"^(and|with|fresh|some|a|an|\d+(?:\.\d+)?\s*(?:g|gm|grams|cup|cups|tbsp|tsp|pcs|pieces|slice|slices)?)\s+", "", t.strip().lower()).strip()
+        for t in re.split(r"[,;\n+&]+|\band\b|\bwith\b", payload.ingredients_text, flags=re.IGNORECASE)
         if t.strip()
     ]
     tokens = [t for t in raw_tokens if t]
@@ -791,20 +906,43 @@ def create_recipe_from_ingredients(
         "Cook the savoury protein/vegetables gently with minimal oil (1 tsp) and season as listed; serve any fresh fruit/salad side in a small measured portion.",
     ]
 
+    recipe_title = f"Custom {payload.meal_type.title()} ({used_names[:42]})"
     settings = get_settings()
     if _is_gemini_key_usable(settings.gemini_api_key):
+        import json as _json
         prompt = (
-            f"Create 3 short diabetes-friendly {payload.meal_type} cooking steps using STRICTLY ONLY these ingredients: "
-            + ", ".join(f"{item['grams']:.0f}g {item['name']}" for item in ing_list)
-            + " (plus water, pinch of salt, or 1 tsp oil if cooking). "
-            "NEVER add wheat, atta, oats, besan, bread, rice, sugar, or any ingredient not in that list. "
-            "Return 3 plain sentences separated by newlines WITHOUT step numbers (no '1.', '2.')."
+            f"You are a clinical nutritionist. Create a diabetes-friendly {payload.meal_type} recipe using STRICTLY ONLY these ingredients: "
+            f"{payload.ingredients_text} (plus water, pinch of salt, or 1 tsp oil if cooking). "
+            f"Patient latest glucose: {round(latest_val) if latest_val else 'unknown'} mg/dL. "
+            "NEVER add wheat, atta, oats, besan, bread, rice, sugar, or any ingredient not listed by the patient. "
+            "Calculate realistic USDA nutrition for the exact recipe you create. "
+            "Return STRICT JSON ONLY (no markdown fences): "
+            '{"recipe_title":"...", "carbs_g":14.5, "sugar_g":2.1, "fibre_g":3.4, "protein_g":22.0, "fat_g":11.0, "calories_kcal":245, "estimated_gl":4.2, '
+            '"suitability_verdict":"1 concise sentence on whether this suits their current glucose", '
+            '"steps":["step 1","step 2","step 3"]}'
         )
-        ok, g_steps, _ = synthesize_plain_text(prompt, api_key=settings.gemini_api_key or "", model=settings.gemini_model)
-        if ok and g_steps:
-            parsed_steps = [re.sub(r"^\d+[\.\)]\s*", "", s.strip()) for s in g_steps.splitlines() if s.strip()]
-            if parsed_steps:
-                steps = parsed_steps[:4]
+        ok, g_raw, _ = synthesize_plain_text(prompt, api_key=settings.gemini_api_key or "", model=settings.gemini_model)
+        if ok and g_raw:
+            try:
+                cleaned = re.sub(r"^```(?:json)?|```$", "", g_raw.strip(), flags=re.MULTILINE).strip()
+                parsed = _json.loads(cleaned)
+                if parsed.get("recipe_title"):
+                    recipe_title = str(parsed["recipe_title"])
+                if parsed.get("carbs_g") is not None:
+                    carbs_g = round(float(parsed["carbs_g"]), 1)
+                    sugar_g = round(float(parsed.get("sugar_g", sugar_g)), 1)
+                    fibre_g = round(float(parsed.get("fibre_g", fibre_g)), 1)
+                    protein_g = round(float(parsed.get("protein_g", protein_g)), 1)
+                    fat_g = round(float(parsed.get("fat_g", fat_g)), 1)
+                    kcal = round(float(parsed.get("calories_kcal", kcal)))
+                    estimated_gl = round(float(parsed.get("estimated_gl", estimated_gl)), 1)
+                    gl_band = "Low" if estimated_gl <= 10 else ("Medium" if estimated_gl <= 19 else "High")
+                if parsed.get("suitability_verdict"):
+                    verdict = str(parsed["suitability_verdict"])
+                if isinstance(parsed.get("steps"), list) and parsed["steps"]:
+                    steps = [re.sub(r"^\d+[\.\)]\s*", "", str(s).strip()) for s in parsed["steps"] if str(s).strip()][:4]
+            except Exception:
+                pass
 
     from app.models import PatientPreferences
     from app.rag.reliability import verify_rag_recommendation
@@ -831,7 +969,7 @@ def create_recipe_from_ingredients(
     )
 
     return {
-        "recipe_title": f"Custom {payload.meal_type.title()} from Your Kitchen",
+        "recipe_title": recipe_title,
         "matched_ingredients": ing_list,
         "nutrition": {
             "carbs_g": carbs_g,
