@@ -129,12 +129,24 @@ def get_today_overview(
 ) -> dict:
     patient = require_patient_access(patient_id, current_user, db, write=False)
     readings, meals, meds, med_events, wellbeing = _load_core(db, patient.id)
+    from datetime import timedelta as _td
+    from app.models import PatientMemory as _PM
+
+    latest_mem_id = db.scalar(
+        select(_PM.id)
+        .where(_PM.patient_id == patient.id, _PM.deleted_at.is_(None))
+        .order_by(_PM.created_at.desc())
+        .limit(1)
+    )
+    local_hr = (datetime.now(timezone.utc) + _td(hours=5)).hour
     ov_key = (
         str(patient.id),
         str(readings[-1].id) if readings else "none",
         str(meals[0].id) if meals else "none",
         len(med_events),
         len(wellbeing),
+        str(latest_mem_id) if latest_mem_id else "none",
+        local_hr,
     )
     cached_ov = _OVERVIEW_CACHE.get(ov_key)
     if cached_ov and (_time.monotonic() - cached_ov[0]) < 300.0:
@@ -152,6 +164,9 @@ def get_today_overview(
 
     # Dynamic slot + window based on local time (PKT UTC+5)
     from datetime import timedelta
+    from app.api.meals_catalog import compute_personalized_meal_plan
+    from app.services.patient_learning import build_learned_patient_profile
+
     local_now = datetime.now(timezone.utc) + timedelta(hours=5)
     hr = local_now.hour
     if hr < 11:
@@ -162,6 +177,21 @@ def get_today_overview(
         cur_slot, cur_win = "snack", "4:30 PM – 5:30 PM"
     else:
         cur_slot, cur_win = "dinner", "7:30 PM – 8:30 PM"
+
+    # Use the EXACT SAME personalized My Plan for Up Next Today!
+    unified_plan = None
+    try:
+        unified_plan = compute_personalized_meal_plan(db, patient)
+    except Exception:
+        unified_plan = None
+
+    plan_slot_obj = None
+    plan_top_recipe = None
+    if unified_plan and unified_plan.get("slots"):
+        plan_slot_obj = next((s for s in unified_plan["slots"] if s.get("slot") == cur_slot), unified_plan["slots"][0])
+        recs_u = (plan_slot_obj.get("recommended_recipes") or []) if plan_slot_obj else []
+        if recs_u:
+            plan_top_recipe = recs_u[0]
 
     slot_meal = next((c for c in meal_cards if c.get("slot") == cur_slot), meal_cards[0] if meal_cards else None)
 
@@ -176,17 +206,17 @@ def get_today_overview(
         med_title = meds[0].medication_name
         med_win = meds[0].prescribed_schedule or "Due today"
 
+    learned_profile = build_learned_patient_profile(db, patient)
     today_wb = next((w for w in wellbeing if w.logged_at.date() == today_utc_date), None)
-    if today_wb:
-        wb_title = (today_wb.mood_notes[:42] + "…") if today_wb.mood_notes and len(today_wb.mood_notes) > 42 else (today_wb.mood_notes or "Checked in today")
-        wb_win = (
-            f"Stress {today_wb.stress_score}/5 · Fatigue {today_wb.fatigue_score}/5"
-            if today_wb.stress_score and today_wb.fatigue_score
-            else "Saved for your doctor report"
-        )
+    if today_wb and today_wb.stress_score and today_wb.fatigue_score:
+        wb_title = "Talk with Kindred"
+        wb_win = f"Checked in · Stress {today_wb.stress_score}/5 · Fatigue {today_wb.fatigue_score}/5"
+    elif learned_profile.get("emotional_themes"):
+        wb_title = "Talk with Kindred"
+        wb_win = "Tap to continue your wellbeing check-in"
     else:
-        wb_title = "Daily mood & stress check-in"
-        wb_win = f"Not logged today · {len(wellbeing)} total logged"
+        wb_title = "Talk with Kindred"
+        wb_win = "Tap to chat about mood, stress & sleep"
 
     latest_v = round(recent_readings[-1].glucose_mg_dl) if recent_readings else None
     tir_v = rhy_card.get("tir_pct")
@@ -199,11 +229,24 @@ def get_today_overview(
             greeting_line = f"Latest sugar is {latest_v} mg/dL (in target{f' · {tir_v}% TIR' if tir_v is not None else ''}) — keep it steady!"
     else:
         greeting_line = "Log your Morning, Mid-Day, or Night sugar to personalize your day."
-    meal_win_label = (
-        f"{cur_win} · Low-GL pick (sugar {latest_v})"
-        if (latest_v is not None and latest_v >= 180)
-        else (f"{cur_win} · Steady carb+protein (sugar {latest_v})" if (latest_v is not None and latest_v < 80) else cur_win)
-    )
+
+    if plan_top_recipe is not None:
+        next_meal_title = str(plan_top_recipe.get("name") or f"Balanced {cur_slot}")
+        next_meal_win = (
+            f"{plan_slot_obj.get('suggested_window', cur_win)} · {plan_top_recipe.get('fit_note')}"
+            if plan_top_recipe.get("fit_note")
+            else str(plan_slot_obj.get("suggested_window", cur_win))
+        )
+        next_meal_rid = plan_top_recipe.get("id")
+    else:
+        next_meal_title = slot_meal["name"] if slot_meal else f"Balanced {cur_slot}"
+        next_meal_win = (
+            f"{cur_win} · Low-GL pick (sugar {latest_v})"
+            if (latest_v is not None and latest_v >= 180)
+            else (f"{cur_win} · Steady carb+protein (sugar {latest_v})" if (latest_v is not None and latest_v < 80) else cur_win)
+        )
+        next_meal_rid = slot_meal["recipe_id"] if slot_meal else None
+
     out_ov = {
         "patient_id": str(patient.id),
         "display_name": patient.display_name,
@@ -213,9 +256,10 @@ def get_today_overview(
         "next_up": [
             {
                 "slot": f"Next {cur_slot.title()}",
-                "title": slot_meal["name"] if slot_meal else f"Balanced {cur_slot}",
-                "window": meal_win_label,
-                "recipe_id": slot_meal["recipe_id"] if slot_meal else None,
+                "title": next_meal_title,
+                "window": next_meal_win,
+                "recipe_id": next_meal_rid,
+                "recipe": plan_top_recipe,
             },
             {
                 "slot": "Next Medicine",
@@ -228,8 +272,8 @@ def get_today_overview(
                 "window": wb_win,
             },
         ],
-        "featured_suggestion": plt["findings"][0]["rendered_text"] if plt.get("findings") else "",
-        "featured_recipe": meal_cards[0] if meal_cards else None,
+        "featured_suggestion": (unified_plan or {}).get("glucose_analysis") or (plt["findings"][0]["rendered_text"] if plt.get("findings") else ""),
+        "featured_recipe": plan_top_recipe or (meal_cards[0] if meal_cards else None),
         "wellbeing_note": kin["findings"][0]["rendered_text"] if kin.get("findings") else "",
         "med_note": dose["findings"][0]["rendered_text"] if dose.get("findings") else "",
     }
@@ -652,19 +696,51 @@ def get_visit_report(
     mover = run_mover_agent(db, patient, readings, meds)
     vn = run_visit_notes_agent(rhy, plt, dose, kin, roza)
 
+    from app.models import ChatMessage, ChatSession
+    from app.services.patient_learning import synthesize_kindred_doctor_insights
+
     questions = next((c["questions"] for c in vn.get("cards", []) if c.get("type") == "visit_questions_card"), [])
     rhy_card = next((c for c in rhy.get("cards", []) if c.get("type") == "glucose_summary_card"), {})
     mover_card = next((c for c in mover.get("cards", []) if c.get("type") == "exercise_plan_card"), {})
+
+    # Synthesize what Kindred LEARNED from patient conversations & check-ins (never raw chat text!)
+    k_sess = db.scalar(
+        select(ChatSession)
+        .where(ChatSession.patient_id == patient.id, ChatSession.title == KINDRED_SESSION_TITLE)
+        .order_by(ChatSession.created_at.asc())
+    )
+    k_msgs = (
+        list(
+            db.scalars(
+                select(ChatMessage)
+                .where(ChatMessage.session_id == k_sess.id)
+                .order_by(ChatMessage.created_at.asc())
+            ).all()
+        )
+        if k_sess
+        else []
+    )
+    kindred_insights = synthesize_kindred_doctor_insights(
+        db,
+        patient=patient,
+        wellbeing=wellbeing,
+        kindred_messages=k_msgs,
+        readings=readings,
+    )
+    db.commit()
+
+    # Structured check-in metrics (only quantitative check-ins, not raw chat greetings)
     wellbeing_notes = [
         {
             "recorded_at": w.logged_at.isoformat(),
             "stress_level": w.stress_score,
             "fatigue_level": w.fatigue_score,
             "sleep_hours": w.sleep_hours,
-            "notes": w.mood_notes,
+            "notes": None,
         }
-        for w in sorted(wellbeing, key=lambda x: x.logged_at, reverse=True)[:5]
-    ]
+        for w in sorted(wellbeing, key=lambda x: x.logged_at, reverse=True)
+        if w.stress_score is not None or w.fatigue_score is not None or w.sleep_hours is not None
+    ][:5]
 
     vals_recent = [float(r.glucose_mg_dl) for r in readings[-30:]]
     personal_summary: list[str] = []
@@ -684,24 +760,12 @@ def get_visit_report(
         personal_summary.append(f"Recent logged meals: {', '.join(m.description for m in meals[:3])}.")
     if meds:
         personal_summary.append(f"Active medicines: {', '.join(m.medication_name for m in meds[:4])}.")
-    if wellbeing_notes:
-        latest_wb = wellbeing_notes[0]
-        wb_parts = []
-        if latest_wb["stress_level"] is not None:
-            wb_parts.append(f"stress {latest_wb['stress_level']}/5")
-        if latest_wb["fatigue_level"] is not None:
-            wb_parts.append(f"fatigue {latest_wb['fatigue_level']}/5")
-        if latest_wb["sleep_hours"] is not None:
-            wb_parts.append(f"sleep {latest_wb['sleep_hours']}h")
-        if latest_wb["notes"]:
-            wb_parts.append(f"note: \"{latest_wb['notes'][:120]}\"")
-        if wb_parts:
-            personal_summary.append("Mental & physical wellbeing: " + ", ".join(wb_parts) + ".")
-
+    if kindred_insights.get("sessions_analyzed", 0) > 0:
+        personal_summary.append(kindred_insights["headline"])
         if not any("stress" in q.get("question", "").lower() or "mental" in q.get("question", "").lower() or "distress" in q.get("question", "").lower() for q in questions):
             questions.append(
                 {
-                    "question": "My recent wellbeing logs show emotional stress or fatigue alongside my daily glucose — could diabetes distress or sleep be affecting my readings, and what support options do you recommend?",
+                    "question": "Kindred noted emotional stress or energy changes alongside my recent glucose logs — could stress, sleep, or diabetes distress be affecting my readings, and what support options do you recommend?",
                     "why": "Mental stress hormones (cortisol) and diabetes burnout can directly influence daily blood sugar and self-care energy.",
                 }
             )
@@ -713,6 +777,7 @@ def get_visit_report(
         "metrics": rhy_card,
         "medications": [f"{m.medication_name} {m.recorded_dose or ''} ({m.prescribed_schedule or ''})" for m in meds],
         "questions": questions,
+        "kindred_insights": kindred_insights,
         "wellbeing_notes": wellbeing_notes,
         "exercise_summary": {
             "weekly_minutes": mover_card.get("weekly_minutes", 0),
@@ -737,18 +802,17 @@ def get_visit_report(
         m_html = "".join(f"<li>{m}</li>" for m in payload["medications"])
         s_html = "".join(f"<li>{s}</li>" for s in payload["personal_summary"])
         wb_html = "".join(
-            f"<li>{w['recorded_at'][:10]}: {w['notes'] or ''} "
-            f"(Stress {w['stress_level'] or '-'}/5, Fatigue {w['fatigue_level'] or '-'}/5, Sleep {w['sleep_hours'] or '-'}h)</li>"
-            for w in wellbeing_notes
-        ) or "<li>No recent wellbeing notes logged.</li>"
+            f"<li>{tk}</li>"
+            for tk in (kindred_insights.get("takeaways") or [])
+        ) or "<li>No wellbeing insights learned yet.</li>"
         html = f"""<!doctype html>
 <html><head><meta charset="utf-8"/><title>GlyCadence Visit Report — {patient.display_name}</title>
 <style>body{{font-family:Inter,system-ui,sans-serif;max-width:760px;margin:32px auto;color:#2B1E2F;line-height:1.5}}
 h1{{color:#2B1E2F;border-bottom:2px solid #F2A93B;padding-bottom:8px}}ul{{padding-left:20px}}li{{margin-bottom:8px}}
 .box{{background:#FBF6EF;border:1px solid #E9DCCB;border-radius:12px;padding:16px;margin:16px 0}}</style></head>
 <body><h1>GlyCadence Clinician Visit Report</h1><p><strong>Patient:</strong> {patient.display_name}</p>
-<div class="box"><h2>Recent Glucose &amp; Wellbeing Summary</h2><ul>{s_html}</ul></div>
-<div class="box"><h2>Mental &amp; Physical Wellbeing Notes (Kindred)</h2><ul>{wb_html}</ul></div>
+<div class="box"><h2>Recent Glucose &amp; Care Overview</h2><ul>{s_html}</ul></div>
+<div class="box"><h2>What Kindred Learned (Emotional &amp; Physical Health Summary)</h2><ul>{wb_html}</ul></div>
 <div class="box"><h2>Active Medicines</h2><ul>{m_html}</ul></div>
 <div class="box"><h2>Questions for This Visit</h2><ol>{q_html}</ol></div>
 <p><small>Cohort: {patient.cohort_type} | Source: {patient.source_dataset} | Non-diagnostic summary</small></p></body></html>"""
@@ -898,6 +962,9 @@ def submit_daily_pulse(
 
     note_clean = payload.feeling_note.strip() if payload.feeling_note and payload.feeling_note.strip() else ""
     if note_clean:
+        from app.services.patient_learning import extract_and_learn_from_text
+
+        extract_and_learn_from_text(db, patient, note_clean, source="daily_pulse")
         db.add(
             WellbeingRecord(
                 id=uuid.uuid4(),
@@ -1138,9 +1205,13 @@ def talk_to_kindred(
         or "none yet (start of conversation)"
     )
 
-    # Save feeling into WellbeingRecord, PatientMemory, and Kindred ChatMessage
+    # Learn structured emotional themes, habits, food preferences & symptoms from every message
+    from app.services.patient_learning import build_learned_patient_profile, extract_and_learn_from_text
+
     now_utc = datetime.now(timezone.utc)
     is_unwell = any(w in text.lower() for w in ("tingl", "numb", "blur", "dizzy", "sick", "pain", "exhaust", "vomit", "fever"))
+    extract_and_learn_from_text(db, patient, text, source="kindred")
+    learned_profile = build_learned_patient_profile(db, patient)
     db.add(
         WellbeingRecord(
             id=uuid.uuid4(),
@@ -1150,16 +1221,6 @@ def talk_to_kindred(
             illness_flag=is_unwell,
             mood_notes=text[:400],
             source_dataset="app_user",
-        )
-    )
-    db.add(
-        PatientMemory(
-            id=uuid.uuid4(),
-            patient_id=patient.id,
-            cohort_type=patient.cohort_type,
-            fact_type="medical_context" if is_unwell else "other",
-            fact_text=f"Wellbeing check-in ({now_utc.date()}): {text[:180]}",
-            confidence="high",
         )
     )
     u_msg = ChatMessage(
@@ -1195,9 +1256,10 @@ def talk_to_kindred(
         prompt = (
             f"You are Kindred, a warm, deeply empathetic mental health & emotional wellbeing companion talking with {patient.display_name}.\n"
             "IMPORTANT:\n"
-            "- Listen first to what they ACTUALLY just said and continue the conversation naturally from the history below.\n"
+            "- Listen first to what they ACTUALLY just said and continue the conversation naturally from the history & learned memory below so they feel genuinely known and remembered.\n"
             "- Do NOT repeat the same canned line or keep bringing up 'diabetes' or lecturing about blood sugar unless they specifically mention diabetes or a physical symptom.\n"
             f"- Background context (only mention gently if directly relevant): latest glucose {round(latest_g) if latest_g else 'unknown'} mg/dL.\n\n"
+            f"What you have learned & remembered about {patient.display_name}:\n{learned_profile['prompt_block']}\n\n"
             f"Conversation so far:\n{convo_block}\n\n"
             f"User just said: {text}\n\n"
             "Respond naturally in 3-4 genuine, caring, human sentences: directly address what they just said, validate their exact feeling, offer 1 gentle supportive thought or coping step tailored to their situation, and ask 1 warm follow-up question."

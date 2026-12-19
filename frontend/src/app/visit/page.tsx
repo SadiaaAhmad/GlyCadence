@@ -78,22 +78,16 @@ export default function VisitPage() {
             </section>
           )}
 
-          {(report.wellbeing_notes ?? []).length > 0 && (
+          {(report.kindred_insights?.takeaways?.length ?? 0) > 0 && (
             <section className="gc-card p-6 space-y-3">
-              <h2 className="font-display text-lg font-semibold">Recent Wellbeing &amp; Symptom Notes (Kindred)</h2>
-              <div className="space-y-2 text-sm">
-                {report.wellbeing_notes?.map((w, idx) => (
-                  <div key={idx} className="rounded-xl bg-[var(--bg-page)] border border-[var(--border-clay)] px-3.5 py-2.5">
-                    <div className="text-xs text-[var(--text-muted)]">
-                      {new Date(w.recorded_at).toLocaleDateString()}
-                      {w.stress_level ? ` · Stress ${w.stress_level}/5` : ""}
-                      {w.fatigue_level ? ` · Fatigue ${w.fatigue_level}/5` : ""}
-                      {w.sleep_hours ? ` · Sleep ${w.sleep_hours}h` : ""}
-                    </div>
-                    {w.notes && <p className="mt-1 text-sm">{w.notes}</p>}
-                  </div>
+              <h2 className="font-display text-lg font-semibold">What Kindred Learned (Emotional &amp; Physical Health)</h2>
+              <ul className="space-y-2 text-sm">
+                {report.kindred_insights?.takeaways.map((tk, idx) => (
+                  <li key={idx} className="rounded-xl bg-[var(--bg-page)] border border-[var(--border-clay)] px-3.5 py-2.5">
+                    {tk}
+                  </li>
                 ))}
-              </div>
+              </ul>
             </section>
           )}
 

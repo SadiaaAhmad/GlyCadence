@@ -265,9 +265,16 @@ def run_cadie_turn(
             "verifier_report": {"passed": True, "verification_status": "passed", "failed_reasons": []},
         }
 
-    # 2. Intent Router + Memory Extraction
+    # 2. Intent Router + Continuous Patient Learning & Memory Extraction
+    from app.services.patient_learning import build_learned_patient_profile, extract_and_learn_from_text
+
     intents = classify_intents(user_text)
     memories_added = extract_and_store_memories(db, patient, user_text, patient_message.id)
+    learned_now = extract_and_learn_from_text(db, patient, user_text, source="cadie")
+    for lf in learned_now:
+        if lf not in memories_added:
+            memories_added.append(lf)
+    learned_profile = build_learned_patient_profile(db, patient)
 
     # 3. Context Builder (load recent window + memory + recent chat summaries)
     readings = list(
@@ -332,17 +339,63 @@ def run_cadie_turn(
     dose_res: dict[str, Any] = {"findings": [], "cards": [], "status": "skipped", "data_used": {}}
     kindred_res: dict[str, Any] = {"findings": [], "cards": [], "status": "skipped", "data_used": {}}
     roza_res: dict[str, Any] = {"findings": [], "cards": [], "status": "skipped", "data_used": {}}
+    unified_plan: dict[str, Any] | None = None
+    requested_meal_slot: str | None = None
+    low_u = user_text.lower()
+    for _sn in ("breakfast", "lunch", "dinner", "snack"):
+        if _sn in low_u:
+            requested_meal_slot = _sn
+            break
 
     if run_plate:
+        from app.api.meals_catalog import compute_personalized_meal_plan
+
         plate_res = run_plate_agent(db, patient, readings, meals, meds)
         specialist_results.append(plate_res)
-        cards.extend([c for c in plate_res.get("cards", []) if c.get("type") == "meal_card"][:3])
+        try:
+            unified_plan = compute_personalized_meal_plan(db, patient)
+        except Exception:
+            unified_plan = None
+
+        if unified_plan and unified_plan.get("slots"):
+            plan_slots = unified_plan["slots"]
+            target_slots = (
+                [s for s in plan_slots if s.get("slot") == requested_meal_slot]
+                if requested_meal_slot
+                else plan_slots
+            )
+            aligned_cards: list[dict[str, Any]] = []
+            for sl in target_slots:
+                for rec in (sl.get("recommended_recipes") or [])[: (3 if requested_meal_slot else 1)]:
+                    nutr = rec.get("nutrition") or {}
+                    aligned_cards.append(
+                        {
+                            "type": "meal_card",
+                            "recipe_id": rec.get("id"),
+                            "name": rec.get("name"),
+                            "slot": sl.get("slot"),
+                            "image_url": rec.get("image_url"),
+                            "carbs_g": nutr.get("carbs_g"),
+                            "protein_g": nutr.get("protein_g"),
+                            "fibre_g": nutr.get("fibre_g"),
+                            "estimated_gl": nutr.get("estimated_gl"),
+                            "gl_band": nutr.get("gl_band"),
+                            "fit_note": rec.get("fit_note"),
+                        }
+                    )
+            cards.extend(aligned_cards[:3])
+        else:
+            cards.extend([c for c in plate_res.get("cards", []) if c.get("type") == "meal_card"][:3])
         trace.append(
             {
                 "helper": "Plate",
                 "agent": "meal_nutrition",
                 "status": plate_res["status"],
-                "summary": plate_res["findings"][0]["rendered_text"] if plate_res["findings"] else "Evaluated logged meals",
+                "summary": (
+                    f"Aligned with your personalized My Plan ({requested_meal_slot or 'full day'})."
+                    if unified_plan
+                    else (plate_res["findings"][0]["rendered_text"] if plate_res["findings"] else "Evaluated logged meals")
+                ),
                 "duration_ms": 22,
                 "data_used": plate_res["data_used"],
             }
@@ -546,6 +599,27 @@ def run_cadie_turn(
                 or "none logged"
             )
             latest_g_str = f"{round(readings[-1].glucose_mg_dl)} mg/dL" if readings else "no readings logged yet"
+            # Build exact My Plan block so Cadie recommends the EXACT same meals shown in Meals -> My Plan
+            my_plan_lines: list[str] = []
+            if unified_plan and unified_plan.get("slots"):
+                for sl in unified_plan["slots"]:
+                    sname = sl.get("slot", "")
+                    if requested_meal_slot and sname != requested_meal_slot:
+                        continue
+                    recs_s = sl.get("recommended_recipes") or []
+                    rec_desc = "; ".join(
+                        f"{rc.get('name')} ({(rc.get('nutrition') or {}).get('carbs_g')}g carbs, {(rc.get('nutrition') or {}).get('protein_g')}g protein, GL {(rc.get('nutrition') or {}).get('estimated_gl')})"
+                        for rc in recs_s[:3]
+                    )
+                    my_plan_lines.append(
+                        f"- {sname.title()} ({sl.get('suggested_window', '')} · {sl.get('reason_chip', '')}): {rec_desc}"
+                    )
+                    for rc in recs_s[:3]:
+                        nutr_r = rc.get("nutrition") or {}
+                        for nv in (nutr_r.get("carbs_g"), nutr_r.get("protein_g"), nutr_r.get("fibre_g"), nutr_r.get("estimated_gl"), nutr_r.get("kcal")):
+                            if isinstance(nv, (int, float)):
+                                allowed_numbers.add(float(nv))
+            my_plan_block = "\n".join(my_plan_lines) if my_plan_lines else "none loaded"
             prompt = (
                 f"You are Cadie, a warm, knowledgeable personal diabetes companion for {patient.display_name} ({patient.diabetes_type}).\n"
                 f"Recent conversation:\n{history_block}\n\n"
@@ -557,15 +631,20 @@ def run_cadie_turn(
                 f"- Recent mental & physical wellbeing: {wb_str}\n"
                 f"- Dietary restrictions/allergies: {', '.join(patient.dietary_restrictions or []) or 'none'}\n"
                 f"- Remembered facts: {mem_block}\n"
+                "What GlyCadence Has Learned About This Patient:\n"
+                f"{learned_profile['prompt_block']}\n"
+                "Patient's EXACT Personalized My Plan Meals (matched to their glucose windows — ALWAYS recommend from these when asked about breakfast/lunch/snack/dinner):\n"
+                f"{my_plan_block}\n"
                 "Retrieved Authoritative & Personal Context (RAG):\n"
                 f"{rag_block}\n"
                 "Verified numeric findings:\n"
                 + "\n".join(f"- {line}" for line in finding_lines)
                 + "\nRules:\n"
                 "1. Directly and clearly answer the patient's EXACT question first (understand casual phrasing or typos like 'sugar study' -> 'sugar steady') in 3-5 warm, plain-English sentences.\n"
-                "2. Personalize using their live glucose, meals, active medicines, and wellbeing record above. If they ask about medicines, clearly list each active medicine on file with its recorded dose and schedule (or let them know none are logged yet so they can add them under Medicines) and remind them to confirm any changes with their doctor.\n"
-                "3. Do NOT repeat generic low-sugar (70 mg/dL) warnings unless they specifically asked about low sugar or their latest reading is low.\n"
-                "4. Safety phrasing rules: NEVER write 'good/bad/healthy/unhealthy food', NEVER write 'caused by' or 'led to' (use 'associated with' or 'may contribute to'), and NEVER write 'take X mg' or 'increase/change your dose' (instead write 'Your active prescription on file lists Metformin 500 mg...')."
+                "2. If they ask what to eat for breakfast, lunch, snack, or dinner, recommend the EXACT meal names from 'Patient's EXACT Personalized My Plan Meals' above for that slot and explain why they fit their current glucose.\n"
+                "3. Personalize using their learned likes/dislikes, live glucose, active medicines, and wellbeing record above. If they ask about medicines, list each active medicine on file with its recorded dose and schedule and remind them to confirm any changes with their doctor.\n"
+                "4. Do NOT repeat generic low-sugar (70 mg/dL) warnings unless they specifically asked about low sugar or their latest reading is low.\n"
+                "5. Safety phrasing rules: NEVER write 'good/bad/healthy/unhealthy food', NEVER write 'caused by' or 'led to' (use 'associated with' or 'may contribute to'), and NEVER write 'take X mg' or 'increase/change your dose' (instead write 'Your active prescription on file lists Metformin 500 mg...')."
             )
             ok, text, _ = synthesize_plain_text(
                 prompt,
@@ -602,12 +681,45 @@ def run_cadie_turn(
             prioritized.extend(f["rendered_text"] for f in roza_res.get("findings", []))
 
         if "meal_advice" in intents or "meal_detail" in intents:
-            prioritized.extend(f["rendered_text"] for f in plate_res.get("findings", [])[:3])
-            meal_cards = [c for c in plate_res.get("cards", []) if c.get("type") == "meal_card"]
-            if meal_cards:
-                top_names = ", ".join(c.get("name", "") for c in meal_cards[:3] if c.get("name"))
-                if top_names:
-                    prioritized.append(f"Top matched options in your plan right now: {top_names}.")
+            if unified_plan and unified_plan.get("slots"):
+                slot_obj = (
+                    next((s for s in unified_plan["slots"] if s.get("slot") == requested_meal_slot), None)
+                    if requested_meal_slot
+                    else None
+                )
+                if slot_obj:
+                    recs_s = slot_obj.get("recommended_recipes") or []
+                    for rc in recs_s[:3]:
+                        nutr_r = rc.get("nutrition") or {}
+                        for nv in (nutr_r.get("carbs_g"), nutr_r.get("protein_g"), nutr_r.get("estimated_gl")):
+                            if isinstance(nv, (int, float)):
+                                allowed_numbers.add(float(nv))
+                    picks = "; ".join(
+                        f"{rc.get('name')} ({(rc.get('nutrition') or {}).get('carbs_g')}g carbs, {(rc.get('nutrition') or {}).get('protein_g')}g protein, GL {(rc.get('nutrition') or {}).get('estimated_gl')})"
+                        for rc in recs_s[:3]
+                    )
+                    prioritized.append(
+                        f"From your personalized My Plan for {slot_obj.get('slot')} ({slot_obj.get('suggested_window', '')}): {picks}."
+                    )
+                    if slot_obj.get("reason_chip"):
+                        prioritized.append(str(slot_obj["reason_chip"]))
+                else:
+                    summary_slots = []
+                    for sl in unified_plan["slots"]:
+                        recs_s = sl.get("recommended_recipes") or []
+                        if recs_s:
+                            summary_slots.append(f"{sl.get('slot', '').title()}: {recs_s[0].get('name')}")
+                    if summary_slots:
+                        prioritized.append(f"Your personalized My Plan picks right now — {'; '.join(summary_slots)}.")
+                    if unified_plan.get("glucose_analysis"):
+                        prioritized.append(str(unified_plan["glucose_analysis"]))
+            else:
+                prioritized.extend(f["rendered_text"] for f in plate_res.get("findings", [])[:3])
+                meal_cards = [c for c in plate_res.get("cards", []) if c.get("type") == "meal_card"]
+                if meal_cards:
+                    top_names = ", ".join(c.get("name", "") for c in meal_cards[:3] if c.get("name"))
+                    if top_names:
+                        prioritized.append(f"Top matched options in your plan right now: {top_names}.")
 
         if "exercise" in intents:
             prioritized.extend(f["rendered_text"] for f in mover_res.get("findings", [])[:3])

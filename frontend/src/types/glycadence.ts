@@ -324,6 +324,16 @@ export interface VisitReportResponse {
   metrics: HeroGlucoseCard;
   medications: string[];
   questions: { question: string; why: string }[];
+  kindred_insights?: {
+    headline: string;
+    takeaways: string[];
+    emotional_themes: string[];
+    symptom_patterns: string[];
+    avg_stress: number | null;
+    avg_fatigue: number | null;
+    avg_sleep_hours: number | null;
+    sessions_analyzed: number;
+  };
   wellbeing_notes?: {
     recorded_at: string;
     stress_level: number | null;

@@ -338,17 +338,16 @@ _MEAL_PLAN_LOCK = _threading.Lock()
 _MEAL_PLAN_TTL_SEC = 900.0  # 15 minutes (invalidates automatically when a new reading/meal is logged)
 
 
-@router.get("/patients/{patient_id}/meals/plan", response_model=MealPlanResponse)
-def get_patient_meal_plan(
-    patient_id: uuid.UUID,
-    current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[Session, Depends(get_db)],
-) -> MealPlanResponse:
+def compute_personalized_meal_plan(db: Session, patient) -> dict:
+    """Single source of truth for personalized daily meals (shared by My Plan, Ask Cadie & Today Up Next)."""
     from app.models import PatientPreferences
+    from app.services.patient_learning import build_learned_patient_profile
 
-    patient = require_patient_access(patient_id, current_user, db, write=False)
     recipes, ings_by_recipe = _load_recipe_maps(db)
     prefs = db.scalar(select(PatientPreferences).where(PatientPreferences.patient_id == patient.id))
+    learned = build_learned_patient_profile(db, patient)
+    liked_foods = [x.lower() for x in learned.get("liked_foods", [])]
+    disliked_foods = [x.lower() for x in learned.get("disliked_foods", [])]
 
     # Evaluate patient's meals & glucose track to personalize slots and recipe ranking
     meals = list(db.scalars(select(Meal).where(Meal.patient_id == patient.id).order_by(Meal.logged_at.desc())).all())
@@ -361,6 +360,8 @@ def get_patient_meal_plan(
         str(meals[0].id) if meals else "none",
         is_veg_key,
         restr_key,
+        tuple(sorted(liked_foods)),
+        tuple(sorted(disliked_foods)),
     )
     now_ts = _time.monotonic()
     with _MEAL_PLAN_LOCK:
@@ -468,6 +469,8 @@ def get_patient_meal_plan(
             f"snack={slot_glucose['snack']} ({_slot_state(slot_glucose['snack'])}), "
             f"dinner={slot_glucose['dinner']} ({_slot_state(slot_glucose['dinner'])}).\n"
             f"Recently logged meals (avoid repeating these): {recent_logged[:5] or 'none'}.\n"
+            f"Learned food likes (favor these styles): {liked_foods or 'none'}.\n"
+            f"Learned food dislikes (NEVER include these): {disliked_foods or 'none'}.\n"
             "Generate 3 diverse, authentic Pakistani home-cooked diabetic-friendly meals for EACH slot (breakfast, lunch, snack, dinner). "
             + ("STRICT: Vegetarian ONLY — zero chicken, beef, mutton, fish, tikka, seekh, or meat. " if is_veg else "")
             + ("STRICT: Gluten-free ONLY — NEVER include roti, paratha, naan, chapati, wheat, atta, or bread (not even almond flour roti). " if any("gluten" in r.lower() for r in restrictions) else "")
@@ -494,6 +497,8 @@ def get_patient_meal_plan(
                         if is_veg and any(k in nm_l for k in ("chicken", "beef", "mutton", "fish", "tikka", "keema", "nihari", "seekh")):
                             continue
                         if any("gluten" in r.lower() for r in restrictions) and any(k in nm_l for k in ("roti", "paratha", "naan", "chapati", "wheat", "atta", "bread")):
+                            continue
+                        if disliked_foods and any(d in nm_l for d in disliked_foods):
                             continue
                         gl = float(it.get("estimated_gl", 10))
                         gl_band = "low" if gl <= 10 else ("medium" if gl <= 19 else "high")
@@ -552,6 +557,12 @@ def get_patient_meal_plan(
             s = ro.nutrition.estimated_gl - ro.nutrition.protein_g * 0.35 - ro.nutrition.fibre_g * 0.4
         if prefs and prefs.budget_tier == "low" and ro.cost_tier == "low":
             s -= 3.0
+        # Respect learned likes & dislikes from chats
+        nm_low = ro.name.lower()
+        if any(d in nm_low for d in disliked_foods):
+            s += 40.0
+        if any(lk in nm_low for lk in liked_foods):
+            s -= 6.0
         # Avoid repeating meals logged very recently
         for desc in recent_logged[:4]:
             if ro.name.lower() in desc.lower() or desc.lower() in ro.name.lower():
@@ -623,6 +634,16 @@ def get_patient_meal_plan(
     with _MEAL_PLAN_LOCK:
         _MEAL_PLAN_CACHE[cache_key] = (_time.monotonic(), result_payload)
     return result_payload
+
+
+@router.get("/patients/{patient_id}/meals/plan", response_model=MealPlanResponse)
+def get_patient_meal_plan(
+    patient_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> MealPlanResponse:
+    patient = require_patient_access(patient_id, current_user, db, write=False)
+    return compute_personalized_meal_plan(db, patient)
 
 
 @router.get("/patients/{patient_id}/meals/{meal_id}", response_model=MealDetailOut)

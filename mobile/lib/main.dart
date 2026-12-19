@@ -182,6 +182,7 @@ class _GlyCadenceAppState extends State<GlyCadenceApp> {
                     children: [
                       TodayScreen(
                         api: _api,
+                        voice: _voice,
                         patientId: _api.activePatientId!,
                         patientName: _patientName,
                         onNavigateTab: (idx) => setState(() {

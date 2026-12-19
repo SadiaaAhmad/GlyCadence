@@ -311,17 +311,20 @@ export default function TodayPage() {
         <h2 className="font-display text-lg font-semibold">Next up today</h2>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {(overview?.next_up ?? []).map((item) => {
-            const Icon =
-              item.slot.includes("Meal")
-                ? Utensils
-                : item.slot.includes("Medicine")
-                ? Pill
-                : HeartHandshake;
-            const href = item.slot.includes("Meal")
-              ? item.recipe_id
+            const sl = item.slot.toLowerCase();
+            const isMeal =
+              sl.includes("meal") ||
+              sl.includes("breakfast") ||
+              sl.includes("lunch") ||
+              sl.includes("dinner") ||
+              sl.includes("snack");
+            const isMed = sl.includes("medicine");
+            const Icon = isMeal ? Utensils : isMed ? Pill : HeartHandshake;
+            const href = isMeal
+              ? item.recipe_id && !item.recipe_id.startsWith("ai-")
                 ? `/meals/${item.recipe_id}`
                 : "/meals"
-              : item.slot.includes("Medicine")
+              : isMed
               ? "/medicines"
               : "/wellbeing";
 

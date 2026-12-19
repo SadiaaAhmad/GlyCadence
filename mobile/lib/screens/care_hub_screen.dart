@@ -82,10 +82,10 @@ class CareHubScreen extends StatelessWidget {
         // Care Tools Section
         const GlySectionHeader(title: 'Care Tools'),
         _hubTile(context, Icons.medication_outlined, 'Medicines', 'Dose diary & RAG suggestions', () {
-          Navigator.push(context, MaterialPageRoute(builder: (_) => _MedicinesPage(api: api, voice: voice, patientId: patientId)));
+          Navigator.push(context, MaterialPageRoute(builder: (_) => MedicinesPage(api: api, voice: voice, patientId: patientId)));
         }),
         _hubTile(context, Icons.favorite_border, 'Wellbeing', 'Talk to Kindred & log mood', () {
-          Navigator.push(context, MaterialPageRoute(builder: (_) => _WellbeingPage(api: api, voice: voice, patientId: patientId)));
+          Navigator.push(context, MaterialPageRoute(builder: (_) => WellbeingPage(api: api, voice: voice, patientId: patientId)));
         }),
         _hubTile(context, Icons.nights_stay_outlined, 'Ramadan Safety', 'Fasting risk & Suhoor/Iftar plan', () {
           Navigator.push(context, MaterialPageRoute(builder: (_) => _RamadanPage(api: api, patientId: patientId)));
@@ -169,17 +169,17 @@ class CareHubScreen extends StatelessWidget {
   }
 }
 
-class _MedicinesPage extends StatefulWidget {
+class MedicinesPage extends StatefulWidget {
   final GlyApiClient api;
   final VoiceService voice;
   final String patientId;
-  const _MedicinesPage({required this.api, required this.voice, required this.patientId});
+  const MedicinesPage({super.key, required this.api, required this.voice, required this.patientId});
 
   @override
-  State<_MedicinesPage> createState() => _MedicinesPageState();
+  State<MedicinesPage> createState() => _MedicinesPageState();
 }
 
-class _MedicinesPageState extends State<_MedicinesPage> {
+class _MedicinesPageState extends State<MedicinesPage> {
   Map<String, dynamic>? _data;
   bool _loading = true;
 
@@ -310,17 +310,17 @@ class _MedicinesPageState extends State<_MedicinesPage> {
   }
 }
 
-class _WellbeingPage extends StatefulWidget {
+class WellbeingPage extends StatefulWidget {
   final GlyApiClient api;
   final VoiceService voice;
   final String patientId;
-  const _WellbeingPage({required this.api, required this.voice, required this.patientId});
+  const WellbeingPage({super.key, required this.api, required this.voice, required this.patientId});
 
   @override
-  State<_WellbeingPage> createState() => _WellbeingPageState();
+  State<WellbeingPage> createState() => _WellbeingPageState();
 }
 
-class _WellbeingPageState extends State<_WellbeingPage> {
+class _WellbeingPageState extends State<WellbeingPage> {
   final _ctrl = TextEditingController();
   final _scrollCtrl = ScrollController();
   List<Map<String, dynamic>> _chat = [];
@@ -668,7 +668,8 @@ class _VisitReportPage extends StatelessWidget {
     final summary = (r['personal_summary'] as List<dynamic>? ?? []).cast<String>();
     final meds = (r['medications'] as List<dynamic>? ?? []).cast<String>();
     final qs = (r['questions'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
-    final wbNotes = (r['wellbeing_notes'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+    final kindredMap = (r['kindred_insights'] as Map<String, dynamic>?) ?? {};
+    final kindredTakeaways = (kindredMap['takeaways'] as List<dynamic>? ?? []).map((e) => e.toString()).toList();
     final ex = (r['exercise_summary'] as Map<String, dynamic>?) ?? {};
 
     doc.addPage(
@@ -690,15 +691,12 @@ class _VisitReportPage extends StatelessWidget {
             ),
           ],
           pw.SizedBox(height: 12),
-          pw.Text('Mental & Physical Health (Kindred)', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
+          pw.Text('What Kindred Learned (Emotional & Physical Health)', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
           pw.SizedBox(height: 6),
-          if (wbNotes.isEmpty)
-            pw.Text('No recent wellbeing notes logged.')
+          if (kindredTakeaways.isEmpty)
+            pw.Text('No wellbeing insights learned yet.')
           else
-            ...wbNotes.map((w) => pw.Bullet(
-                  text:
-                      '${(w['recorded_at'] ?? '').toString().split('T').first}: ${w['notes'] ?? ''} (Stress ${w['stress_level'] ?? '-'}/5, Fatigue ${w['fatigue_level'] ?? '-'}/5, Sleep ${w['sleep_hours'] ?? '-'}h)',
-                )),
+            ...kindredTakeaways.map((tk) => pw.Bullet(text: tk)),
           if (meds.isNotEmpty) ...[
             pw.SizedBox(height: 12),
             pw.Text('Active Medicines', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
@@ -725,7 +723,8 @@ class _VisitReportPage extends StatelessWidget {
         final r = snap.data;
         final summary = (r?['personal_summary'] as List<dynamic>? ?? []).cast<String>();
         final qs = (r?['questions'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
-        final wbNotes = (r?['wellbeing_notes'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+        final kindredMap = (r?['kindred_insights'] as Map<String, dynamic>?) ?? {};
+        final kindredTakeaways = (kindredMap['takeaways'] as List<dynamic>? ?? []).map((e) => e.toString()).toList();
         final ex = (r?['exercise_summary'] as Map<String, dynamic>?) ?? {};
         return Scaffold(
           appBar: AppBar(
@@ -784,23 +783,17 @@ class _VisitReportPage extends StatelessWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Text('Mental & Physical Health (Kindred)',
+                              const Text('What Kindred Learned (Emotional & Physical Health)',
                                   style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
                               const SizedBox(height: 8),
-                              if (wbNotes.isEmpty)
-                                Text('Share how you feel in Wellbeing to include it here.',
+                              if (kindredTakeaways.isEmpty)
+                                Text('Talk with Kindred in Wellbeing so your mental & physical insights are summarized here for your doctor.',
                                     style: Theme.of(context).textTheme.bodySmall)
                               else
-                                ...wbNotes.take(4).map((w) {
-                                  final dt = (w['recorded_at'] ?? '').toString().split('T').first;
-                                  final note = (w['notes'] ?? '').toString();
-                                  final meta =
-                                      'Stress ${w['stress_level'] ?? '-'}/5 · Fatigue ${w['fatigue_level'] ?? '-'}/5 · Sleep ${w['sleep_hours'] ?? '-'}h';
-                                  return Padding(
-                                    padding: const EdgeInsets.only(bottom: 8),
-                                    child: Text('• $dt: ${note.isNotEmpty ? note : meta}', style: const TextStyle(fontSize: 13)),
-                                  );
-                                }),
+                                ...kindredTakeaways.map((tk) => Padding(
+                                      padding: const EdgeInsets.only(bottom: 8),
+                                      child: Text('• $tk', style: const TextStyle(fontSize: 13, height: 1.35)),
+                                    )),
                             ],
                           ),
                         ),

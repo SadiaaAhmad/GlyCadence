@@ -2,12 +2,15 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import '../services/api_client.dart';
 import '../services/notification_service.dart';
+import '../services/voice_service.dart';
 import '../theme.dart';
 import '../widgets/ui_states.dart';
+import 'care_hub_screen.dart';
 import 'meal_detail_screen.dart';
 
 class TodayScreen extends StatefulWidget {
   final GlyApiClient api;
+  final VoiceService voice;
   final String patientId;
   final String patientName;
   final ValueChanged<int>? onNavigateTab;
@@ -17,6 +20,7 @@ class TodayScreen extends StatefulWidget {
   const TodayScreen({
     super.key,
     required this.api,
+    required this.voice,
     required this.patientId,
     required this.patientName,
     this.onNavigateTab,
@@ -599,8 +603,41 @@ class _TodayScreenState extends State<TodayScreen> {
                         trailing: const Icon(Icons.chevron_right, size: 18),
                         onTap: () {
                           final slotRaw = (item['slot'] ?? '').toString().toLowerCase();
-                          if (slotRaw.contains('medicine') || slotRaw.contains('wellbeing')) {
-                            widget.onNavigateTab?.call(4);
+                          if (slotRaw.contains('wellbeing')) {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => WellbeingPage(
+                                  api: widget.api,
+                                  voice: widget.voice,
+                                  patientId: widget.patientId,
+                                ),
+                              ),
+                            );
+                            return;
+                          }
+                          if (slotRaw.contains('medicine')) {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => MedicinesPage(
+                                  api: widget.api,
+                                  voice: widget.voice,
+                                  patientId: widget.patientId,
+                                ),
+                              ),
+                            );
+                            return;
+                          }
+                          // Directly open the EXACT personalized meal from My Plan
+                          final inlineRecipe = item['recipe'];
+                          if (inlineRecipe is Map<String, dynamic>) {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => MealDetailScreen(baseUrl: widget.api.baseUrl, recipe: inlineRecipe),
+                              ),
+                            );
                             return;
                           }
                           final cleanSlot = slotRaw.replaceFirst('next ', '').trim();
