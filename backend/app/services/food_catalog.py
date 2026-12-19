@@ -606,8 +606,17 @@ def compute_recipe_nutrition(ingredients_with_foods: Iterable[tuple[float, FoodI
     )
 
 
+_CATALOG_SEEDED = False
+
+
 def ensure_food_and_recipe_catalog(db: Session) -> dict[str, Recipe]:
     """Idempotently seed USDA/PK FoodItems and 30 curated desi recipes; returns {slug: Recipe}."""
+    global _CATALOG_SEEDED
+    if _CATALOG_SEEDED:
+        existing = {r.slug: r for r in db.scalars(select(Recipe)).all()}
+        if len(existing) >= len(RECIPE_DEFS):
+            return existing
+
     existing_foods = {f.slug: f for f in db.scalars(select(FoodItem)).all()}
     for fdef in FOOD_ITEM_DEFS:
         if fdef["slug"] not in existing_foods:
@@ -646,4 +655,5 @@ def ensure_food_and_recipe_catalog(db: Session) -> dict[str, Recipe]:
         existing_recipes[recipe.slug] = recipe
 
     db.commit()
+    _CATALOG_SEEDED = True
     return existing_recipes

@@ -97,6 +97,11 @@ def _load_core(db: Session, patient_id: uuid.UUID):
     return readings, meals, meds, med_events, wellbeing
 
 
+import time as _time
+
+_OVERVIEW_CACHE: dict[tuple, tuple[float, dict]] = {}
+
+
 @router.get("/overview")
 def get_today_overview(
     patient_id: uuid.UUID,
@@ -105,10 +110,23 @@ def get_today_overview(
 ) -> dict:
     patient = require_patient_access(patient_id, current_user, db, write=False)
     readings, meals, meds, med_events, wellbeing = _load_core(db, patient.id)
-    rhy = run_rhythm_agent(db, patient, readings)
-    plt = run_plate_agent(db, patient, readings, meals, meds)
+    ov_key = (
+        str(patient.id),
+        str(readings[-1].id) if readings else "none",
+        str(meals[0].id) if meals else "none",
+        len(med_events),
+        len(wellbeing),
+    )
+    cached_ov = _OVERVIEW_CACHE.get(ov_key)
+    if cached_ov and (_time.monotonic() - cached_ov[0]) < 300.0:
+        return cached_ov[1]
+
+    recent_readings = readings[-300:]
+    recent_meals = meals[:15]
+    rhy = run_rhythm_agent(db, patient, recent_readings)
+    plt = run_plate_agent(db, patient, recent_readings, recent_meals, meds)
     dose = run_dose_diary_agent(db, patient, meds, med_events)
-    kin = run_kindred_agent(db, patient, readings, wellbeing)
+    kin = run_kindred_agent(db, patient, recent_readings, wellbeing)
 
     rhy_card = next((c for c in rhy.get("cards", []) if c.get("type") == "glucose_summary_card"), {})
     meal_cards = [c for c in plt.get("cards", []) if c.get("type") == "meal_card"]
@@ -156,7 +174,7 @@ def get_today_overview(
         if len(rhy.get("findings", [])) > 1
         else (rhy["findings"][0]["rendered_text"] if rhy.get("findings") else "Welcome back to GlyCadence.")
     )
-    return {
+    out_ov = {
         "patient_id": str(patient.id),
         "display_name": patient.display_name,
         "cohort_type": patient.cohort_type,
@@ -185,6 +203,8 @@ def get_today_overview(
         "wellbeing_note": kin["findings"][0]["rendered_text"] if kin.get("findings") else "",
         "med_note": dose["findings"][0]["rendered_text"] if dose.get("findings") else "",
     }
+    _OVERVIEW_CACHE[ov_key] = (_time.monotonic(), out_ov)
+    return out_ov
 
 
 @router.get("/medicines/summary")
