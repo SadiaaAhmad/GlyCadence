@@ -687,15 +687,29 @@ def run_cadie_turn(
                     if requested_meal_slot
                     else None
                 )
+                # Ground every number present in the unified My Plan text & macros
+                for txt_g in (unified_plan.get("glucose_analysis") or "", (slot_obj or {}).get("reason_chip") or ""):
+                    for nm in re.findall(r"\d+(?:\.\d+)?", str(txt_g)):
+                        try:
+                            allowed_numbers.add(float(nm))
+                        except ValueError:
+                            pass
                 if slot_obj:
                     recs_s = slot_obj.get("recommended_recipes") or []
                     for rc in recs_s[:3]:
                         nutr_r = rc.get("nutrition") or {}
-                        for nv in (nutr_r.get("carbs_g"), nutr_r.get("protein_g"), nutr_r.get("estimated_gl")):
+                        for nv in (nutr_r.get("carbs_g"), nutr_r.get("protein_g"), nutr_r.get("fibre_g"), nutr_r.get("estimated_gl"), nutr_r.get("kcal")):
                             if isinstance(nv, (int, float)):
                                 allowed_numbers.add(float(nv))
+                                allowed_numbers.add(float(round(nv)))
+                                allowed_numbers.add(float(int(nv)))
+                        for nm in re.findall(r"\d+(?:\.\d+)?", str(rc.get("name") or "")):
+                            try:
+                                allowed_numbers.add(float(nm))
+                            except ValueError:
+                                pass
                     picks = "; ".join(
-                        f"{rc.get('name')} ({(rc.get('nutrition') or {}).get('carbs_g')}g carbs, {(rc.get('nutrition') or {}).get('protein_g')}g protein, GL {(rc.get('nutrition') or {}).get('estimated_gl')})"
+                        f"{rc.get('name')} ({round(float((rc.get('nutrition') or {}).get('carbs_g') or 0))} g carbs, {round(float((rc.get('nutrition') or {}).get('protein_g') or 0))} g protein, GL {round(float((rc.get('nutrition') or {}).get('estimated_gl') or 0))})"
                         for rc in recs_s[:3]
                     )
                     prioritized.append(
@@ -708,6 +722,11 @@ def run_cadie_turn(
                     for sl in unified_plan["slots"]:
                         recs_s = sl.get("recommended_recipes") or []
                         if recs_s:
+                            for nm in re.findall(r"\d+(?:\.\d+)?", str(recs_s[0].get("name") or "")):
+                                try:
+                                    allowed_numbers.add(float(nm))
+                                except ValueError:
+                                    pass
                             summary_slots.append(f"{sl.get('slot', '').title()}: {recs_s[0].get('name')}")
                     if summary_slots:
                         prioritized.append(f"Your personalized My Plan picks right now — {'; '.join(summary_slots)}.")

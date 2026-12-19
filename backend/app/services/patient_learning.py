@@ -34,6 +34,9 @@ from app.models import (
 )
 
 
+VALID_FACT_TYPES = frozenset({"diet_preference", "routine", "medical_context", "goal", "other"})
+
+
 def _add_unique_memory(
     db: Session,
     patient: Patient,
@@ -44,6 +47,7 @@ def _add_unique_memory(
     cleaned = fact_text.strip()
     if not cleaned:
         return None
+    safe_fact_type = fact_type if fact_type in VALID_FACT_TYPES else "other"
     existing = list(
         db.scalars(
             select(PatientMemory).where(
@@ -60,7 +64,7 @@ def _add_unique_memory(
         id=uuid.uuid4(),
         patient_id=patient.id,
         cohort_type=patient.cohort_type,
-        fact_type=fact_type,
+        fact_type=safe_fact_type,
         fact_text=cleaned[:280],
         confidence=confidence,
         created_at=datetime.now(timezone.utc),
@@ -92,7 +96,7 @@ def extract_and_learn_from_text(
     for item in dislike_matches:
         food = item.strip(" .,-")
         if food and len(food) >= 2 and food not in ("it", "this", "that", "them", "anything", "nothing"):
-            added = _add_unique_memory(db, patient, "disliked_food", f"Avoids/dislikes: {food}")
+            added = _add_unique_memory(db, patient, "diet_preference", f"Avoids/dislikes: {food}")
             if added:
                 learned.append(added)
 
@@ -104,7 +108,7 @@ def extract_and_learn_from_text(
     for item in like_matches:
         food = item.strip(" .,-")
         if food and len(food) >= 2 and food not in ("it", "this", "that", "you", "talking", "to"):
-            added = _add_unique_memory(db, patient, "food_preference", f"Enjoys/prefers: {food}")
+            added = _add_unique_memory(db, patient, "diet_preference", f"Enjoys/prefers: {food}")
             if added:
                 learned.append(added)
 
@@ -116,7 +120,7 @@ def extract_and_learn_from_text(
     for item in allergy_matches:
         alg = item.strip(" .,-")
         if alg and len(alg) >= 2:
-            added = _add_unique_memory(db, patient, "dietary_restriction", f"Allergy/intolerance: {alg}")
+            added = _add_unique_memory(db, patient, "diet_preference", f"Allergy/intolerance: {alg}")
             if added:
                 learned.append(added)
             cur_restr = list(patient.dietary_restrictions or [])
@@ -124,7 +128,7 @@ def extract_and_learn_from_text(
                 patient.dietary_restrictions = [*cur_restr, alg]
 
     if re.search(r"\b(?:i'?m|i\s+am)\s+vegetarian\b", low):
-        added = _add_unique_memory(db, patient, "dietary_restriction", "Patient follows a vegetarian diet")
+        added = _add_unique_memory(db, patient, "diet_preference", "Patient follows a vegetarian diet")
         if added:
             learned.append(added)
         prefs = db.scalar(select(PatientPreferences).where(PatientPreferences.patient_id == patient.id))
@@ -143,7 +147,7 @@ def extract_and_learn_from_text(
     ]
     for pat, label in trigger_rules:
         if re.search(pat, low):
-            added = _add_unique_memory(db, patient, "emotional_trigger", label)
+            added = _add_unique_memory(db, patient, "medical_context", label)
             if added:
                 learned.append(added)
 
@@ -156,17 +160,17 @@ def extract_and_learn_from_text(
     ]
     for pat, label in symptom_rules:
         if re.search(pat, low):
-            added = _add_unique_memory(db, patient, "symptom_pattern", label)
+            added = _add_unique_memory(db, patient, "medical_context", label)
             if added:
                 learned.append(added)
 
     # 6. Routine / lifestyle habits
     if re.search(r"\b(walk|walking|gym|yoga|workout|exercise|jog|run)\b", low) and re.search(r"\b(morning|evening|night|after\s+dinner|after\s+lunch|daily|every\s+day)\b", low):
-        added = _add_unique_memory(db, patient, "routine_habit", f"Activity habit ({source}): {raw[:140]}")
+        added = _add_unique_memory(db, patient, "routine", f"Activity habit ({source}): {raw[:140]}")
         if added:
             learned.append(added)
     if re.search(r"\b(dinner|lunch|breakfast|eat|sleep|wake)\b", low) and re.search(r"\b(\d{1,2}\s*(?:am|pm)|late\s+night|early\s+morning)\b", low):
-        added = _add_unique_memory(db, patient, "routine_habit", f"Schedule habit: {raw[:140]}")
+        added = _add_unique_memory(db, patient, "routine", f"Schedule habit: {raw[:140]}")
         if added:
             learned.append(added)
 
@@ -194,19 +198,20 @@ def build_learned_patient_profile(db: Session, patient: Patient) -> dict[str, An
     for m in memories:
         ft = (m.fact_type or "").lower()
         txt = m.fact_text.strip()
-        if ft == "food_preference":
-            liked_foods.append(txt.replace("Enjoys/prefers:", "").strip())
-        elif ft == "disliked_food":
-            disliked_foods.append(txt.replace("Avoids/dislikes:", "").strip())
-        elif ft == "dietary_restriction":
+        low_t = txt.lower()
+        if low_t.startswith("enjoys/prefers:"):
+            liked_foods.append(txt.split(":", 1)[1].strip())
+        elif low_t.startswith("avoids/dislikes:"):
+            disliked_foods.append(txt.split(":", 1)[1].strip())
+        elif low_t.startswith("allergy/intolerance:") or "vegetarian" in low_t:
             restrictions.append(txt)
-        elif ft == "emotional_trigger":
+        elif low_t.startswith(("emotional stressor:", "emotional theme:", "sleep pattern:")):
             emotional_themes.append(txt)
-        elif ft == "routine_habit":
-            routine_habits.append(txt)
-        elif ft == "symptom_pattern":
+        elif low_t.startswith("physical symptom noted:"):
             symptom_patterns.append(txt)
-        elif not txt.lower().startswith("wellbeing check-in"):
+        elif ft == "routine" or low_t.startswith(("activity habit", "schedule habit")):
+            routine_habits.append(txt)
+        elif not low_t.startswith("wellbeing check-in"):
             other_facts.append(txt)
 
     # Deduplicate while preserving recency
