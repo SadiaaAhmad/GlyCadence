@@ -282,4 +282,12 @@ class GlyApiClient {
   Future<Map<String, dynamic>> getVisitReport(String pid) async {
     return await _request('GET', '/api/v1/patients/$pid/visit-report') as Map<String, dynamic>;
   }
+
+  Future<Map<String, dynamic>> getPreferences(String pid) async {
+    return await _request('GET', '/api/v1/patients/$pid/preferences') as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> updatePreferences(String pid, Map<String, dynamic> body) async {
+    return await _request('PUT', '/api/v1/patients/$pid/preferences', body: body) as Map<String, dynamic>;
+  }
 }

@@ -178,6 +178,14 @@ export default function SettingsPage() {
               />
               <span>Gentle Mode (fewer prompts when feeling burnt out)</span>
             </label>
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={(prefs.language ?? "en") === "roman_urdu"}
+                onChange={(e) => setPrefs({ ...prefs, language: e.target.checked ? "roman_urdu" : "en" })}
+              />
+              <span>Roman Urdu AI Replies (Cadie &amp; Kindred talk in Urdu using English letters)</span>
+            </label>
           </div>
 
           {savedMsg && <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">{savedMsg}</p>}

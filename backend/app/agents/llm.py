@@ -268,7 +268,11 @@ def synthesize_narrative(
 def _clean_gemini_key(raw_key: str | None) -> str:
     if not raw_key:
         return ""
-    return raw_key.strip().strip('"').strip("'").strip()
+    import re
+
+    stripped = raw_key.strip().strip('"\'`\u201c\u201d\u2018\u2019').strip()
+    m = re.search(r"(AQ\.[A-Za-z0-9_\-\.]+|AIza[A-Za-z0-9_\-]+)", stripped)
+    return m.group(1) if m else stripped
 
 
 def synthesize_plain_text(

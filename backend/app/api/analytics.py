@@ -1,3 +1,4 @@
+import time as _time
 from datetime import datetime
 from typing import Annotated, Literal
 import uuid
@@ -5,6 +6,9 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+
+_ANALYTICS_CACHE: dict[tuple, tuple[float, object]] = {}
+_ANALYTICS_CACHE_TTL = 180.0
 
 from app.analytics import (
     MultipleDevicesError,
@@ -56,13 +60,26 @@ def get_analytics_summary(
     s_utc, e_utc = _validate_window(start, end)
     effective_native_only = False if include_non_native else native_only
 
+    latest_rid = db.scalar(
+        select(GlucoseReading.id)
+        .where(GlucoseReading.patient_id == patient.id)
+        .order_by(GlucoseReading.recorded_at.desc())
+        .limit(1)
+    )
+    cache_key = ("summary", str(patient.id), str(latest_rid), s_utc, e_utc, effective_native_only, tuple(allowed_provenances or ()), device_id)
+    hit = _ANALYTICS_CACHE.get(cache_key)
+    if hit and (_time.monotonic() - hit[0]) < _ANALYTICS_CACHE_TTL:
+        return hit[1]  # type: ignore[return-value]
+
     stmt = select(GlucoseReading).where(GlucoseReading.patient_id == patient.id)
     if s_utc is not None:
         stmt = stmt.where(GlucoseReading.recorded_at >= s_utc)
     if e_utc is not None:
         stmt = stmt.where(GlucoseReading.recorded_at <= e_utc)
-    stmt = stmt.order_by(GlucoseReading.recorded_at.asc())
-    readings = list(db.scalars(stmt).all())
+    if s_utc is None and e_utc is None:
+        readings = list(reversed(db.scalars(stmt.order_by(GlucoseReading.recorded_at.desc()).limit(600)).all()))
+    else:
+        readings = list(db.scalars(stmt.order_by(GlucoseReading.recorded_at.asc())).all())
 
     record_audit_event(
         db,
@@ -83,7 +100,7 @@ def get_analytics_summary(
     db.commit()
 
     try:
-        return compute_glucose_summary(
+        res = compute_glucose_summary(
             readings,
             window_start=s_utc,
             window_end=e_utc,
@@ -92,6 +109,8 @@ def get_analytics_summary(
             device_id=device_id,
             timezone_name=patient.timezone,
         )
+        _ANALYTICS_CACHE[cache_key] = (_time.monotonic(), res)
+        return res
     except MultipleDevicesError as exc:
         raise HTTPException(
             status_code=422,
@@ -125,8 +144,10 @@ def get_analytics_drift(
         stmt = stmt.where(GlucoseReading.recorded_at >= s_utc)
     if e_utc is not None:
         stmt = stmt.where(GlucoseReading.recorded_at <= e_utc)
-    stmt = stmt.order_by(GlucoseReading.recorded_at.asc())
-    readings = list(db.scalars(stmt).all())
+    if s_utc is None and e_utc is None:
+        readings = list(reversed(db.scalars(stmt.order_by(GlucoseReading.recorded_at.desc()).limit(600)).all()))
+    else:
+        readings = list(db.scalars(stmt.order_by(GlucoseReading.recorded_at.asc())).all())
 
     record_audit_event(
         db,
@@ -184,20 +205,38 @@ def get_analytics_meal_responses(
     s_utc, e_utc = _validate_window(start, end)
     effective_native_only = False if include_non_native else native_only
 
+    latest_rid = db.scalar(
+        select(GlucoseReading.id)
+        .where(GlucoseReading.patient_id == patient.id)
+        .order_by(GlucoseReading.recorded_at.desc())
+        .limit(1)
+    )
+    latest_mid = db.scalar(
+        select(Meal.id)
+        .where(Meal.patient_id == patient.id)
+        .order_by(Meal.logged_at.desc())
+        .limit(1)
+    )
+    cache_key = ("meals", str(patient.id), str(latest_rid), str(latest_mid), s_utc, e_utc, effective_native_only, tuple(allowed_provenances or ()), baseline_method, device_id)
+    hit = _ANALYTICS_CACHE.get(cache_key)
+    if hit and (_time.monotonic() - hit[0]) < _ANALYTICS_CACHE_TTL:
+        return hit[1]  # type: ignore[return-value]
+
     meal_stmt = select(Meal).where(Meal.patient_id == patient.id)
     if s_utc is not None:
         meal_stmt = meal_stmt.where(Meal.logged_at >= s_utc)
     if e_utc is not None:
         meal_stmt = meal_stmt.where(Meal.logged_at <= e_utc)
-    meal_stmt = meal_stmt.order_by(Meal.logged_at.asc())
-    meals = list(db.scalars(meal_stmt).all())
+    if s_utc is None and e_utc is None:
+        meals = list(reversed(db.scalars(meal_stmt.order_by(Meal.logged_at.desc()).limit(40)).all()))
+    else:
+        meals = list(db.scalars(meal_stmt.order_by(Meal.logged_at.asc())).all())
 
-    glucose_stmt = (
-        select(GlucoseReading)
-        .where(GlucoseReading.patient_id == patient.id)
-        .order_by(GlucoseReading.recorded_at.asc())
-    )
-    readings = list(db.scalars(glucose_stmt).all())
+    glucose_stmt = select(GlucoseReading).where(GlucoseReading.patient_id == patient.id)
+    if s_utc is None and e_utc is None:
+        readings = list(reversed(db.scalars(glucose_stmt.order_by(GlucoseReading.recorded_at.desc()).limit(600)).all()))
+    else:
+        readings = list(db.scalars(glucose_stmt.order_by(GlucoseReading.recorded_at.asc())).all())
 
     record_audit_event(
         db,
@@ -219,7 +258,7 @@ def get_analytics_meal_responses(
     db.commit()
 
     try:
-        return evaluate_meal_responses(
+        res = evaluate_meal_responses(
             meals,
             readings,
             native_only=effective_native_only,
@@ -227,6 +266,8 @@ def get_analytics_meal_responses(
             baseline_method=baseline_method,
             device_id=device_id,
         )
+        _ANALYTICS_CACHE[cache_key] = (_time.monotonic(), res)
+        return res
     except MultipleDevicesError as exc:
         raise HTTPException(
             status_code=422,

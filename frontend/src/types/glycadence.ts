@@ -356,6 +356,7 @@ export interface PatientPreferencesOut {
   budget_tier: "low" | "medium" | "high";
   city: string;
   gentle_mode: boolean;
+  language?: "en" | "roman_urdu";
   target_low_mg_dl: number;
   target_high_mg_dl: number;
   emergency_contact_name: string | null;

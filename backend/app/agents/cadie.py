@@ -573,9 +573,15 @@ def run_cadie_turn(
         or "none yet"
     )
 
+    roman_urdu = bool(prefs and (prefs.language or "en") == "roman_urdu")
+
     if "smalltalk" in intents and len(intents) == 1:
         rhy_snap = next((f["rendered_text"] for f in rhythm_res["findings"] if f["kind"] == "today_snapshot"), "")
-        draft_text = f"Hi! I'm Cadie, your diabetes companion. {rhy_snap} Ask me anything about your glucose curve, meals, medicines, exercise, Ramadan fasting, or getting ready for your doctor visit."
+        if roman_urdu:
+            latest_part = f" Aap ki latest sugar {round(readings[-1].glucose_mg_dl)} mg/dL hai." if readings else ""
+            draft_text = f"Assalam-o-Alaikum! Main Cadie hoon, aap ki diabetes companion.{latest_part} Aap mujh se apni sugar, meals, medicines, exercise, ya doctor visit ke bare mein kuch bhi pooch sakti hain!"
+        else:
+            draft_text = f"Hi! I'm Cadie, your diabetes companion. {rhy_snap} Ask me anything about your glucose curve, meals, medicines, exercise, Ramadan fasting, or getting ready for your doctor visit."
     else:
         if use_gemini:
             mem_block = "; ".join(m.fact_text for m in active_memories) if active_memories else "none"
@@ -620,8 +626,14 @@ def run_cadie_turn(
                             if isinstance(nv, (int, float)):
                                 allowed_numbers.add(float(nv))
             my_plan_block = "\n".join(my_plan_lines) if my_plan_lines else "none loaded"
+            lang_instruction = (
+                "LANGUAGE RULE (MANDATORY): The patient enabled Roman Urdu mode in Settings. Write your ENTIRE response in warm, natural, polite Pakistani Roman Urdu using ONLY English/Latin alphabets (e.g., 'Aap ki latest sugar 80 mg/dL hai jo bilkul target range 70-180 mg/dL mein hai. Aaj dinner ke liye...'). Do NOT write Arabic Urdu script.\n"
+                if roman_urdu
+                else ""
+            )
             prompt = (
                 f"You are Cadie, a warm, knowledgeable personal diabetes companion for {patient.display_name} ({patient.diabetes_type}).\n"
+                f"{lang_instruction}"
                 f"Recent conversation:\n{history_block}\n\n"
                 f"Patient's current question: {user_text}\n\n"
                 f"Patient Full Live Record:\n"
@@ -784,8 +796,49 @@ def run_cadie_turn(
         if not draft_text:
             mem_prefix = ""
             if memories_added:
-                mem_prefix = f"(Noted for future visits: {', '.join(memories_added)}.) "
-            draft_text = mem_prefix + " ".join(prioritized[:4])
+                mem_prefix = (
+                    f"(Yaad rakh liya: {', '.join(memories_added)}.) "
+                    if roman_urdu
+                    else f"(Noted for future visits: {', '.join(memories_added)}.) "
+                )
+            if roman_urdu:
+                ru_parts: list[str] = []
+                if "medicine_question" in intents:
+                    if meds:
+                        m_list = "; ".join(f"{m.medication_name} {m.recorded_dose or ''} ({m.prescribed_schedule or 'doctor ke mutabiq'})".strip() for m in meds)
+                        ru_parts.append(f"Aap ki active medicines yeh hain: {m_list}. Koi bhi dose change karne se pehle apne doctor se zaroor mashwara karein.")
+                    else:
+                        ru_parts.append("Abhi aap ki koi medicine Dose Diary mein save nahi hai — Medicines section mein ja kar apni dawaiyan add karein.")
+                elif ("meal_advice" in intents or "meal_detail" in intents) and unified_plan and unified_plan.get("slots"):
+                    sl_obj = next((s for s in unified_plan["slots"] if s.get("slot") == requested_meal_slot), None) if requested_meal_slot else None
+                    if sl_obj:
+                        recs_s = sl_obj.get("recommended_recipes") or []
+                        picks = "; ".join(
+                            f"{rc.get('name')} ({round(float((rc.get('nutrition') or {}).get('carbs_g') or 0))} g carbs, {round(float((rc.get('nutrition') or {}).get('protein_g') or 0))} g protein)"
+                            for rc in recs_s[:3]
+                        )
+                        ru_parts.append(f"Aap ke personalized My Plan mein {sl_obj.get('slot')} ke liye best options yeh hain: {picks}.")
+                    else:
+                        top_all = "; ".join(
+                            f"{sl.get('slot', '').title()}: {(sl.get('recommended_recipes') or [{}])[0].get('name', '')}"
+                            for sl in unified_plan["slots"]
+                            if sl.get("recommended_recipes")
+                        )
+                        ru_parts.append(f"Aaj aap ke My Plan mein yeh meals suggest kiye gaye hain: {top_all}.")
+                elif any(k in low_q for k in ("steady", "study", "target", "tir", "what mean", "matlab")):
+                    ru_parts.append("Sugar steady rakhne ka matlab hai ke aap ki blood sugar 70-180 mg/dL target range ke andar smooth rahe — na khane ke baad achanak zyada barhe aur na 70 se neeche gire.")
+                    if readings:
+                        ru_parts.append(f"Aap ki latest reading {round(readings[-1].glucose_mg_dl)} mg/dL hai.")
+                else:
+                    if readings:
+                        ru_parts.append(f"Aap ki latest sugar {round(readings[-1].glucose_mg_dl)} mg/dL hai.")
+                    if prioritized:
+                        ru_parts.append(prioritized[0])
+                    else:
+                        ru_parts.append("Today screen par apni sugar log karein taake main aap ke liye behtareen mashwara de sakoon.")
+                draft_text = mem_prefix + " ".join(ru_parts)
+            else:
+                draft_text = mem_prefix + " ".join(prioritized[:4])
 
     # 6. Safety Check (Phase P4 Verifier, 1 targeted Gemini repair if needed, else safe question-matched fallback)
     ver = verify_chat_reply(

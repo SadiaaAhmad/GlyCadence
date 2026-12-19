@@ -49,12 +49,18 @@ export default function MealsPage() {
 
   const loadMeals = useCallback(async () => {
     if (!activePatientId) return;
-    const [pl, ml] = await Promise.all([
-      apiClient.getMealPlan(activePatientId),
-      apiClient.getMealResponses(activePatientId),
-    ]);
-    setPlan(pl);
-    setMealLog(ml);
+    apiClient
+      .getMealPlan(activePatientId)
+      .then(setPlan)
+      .catch(() => {
+        // ignore transient network error
+      });
+    apiClient
+      .getMealResponses(activePatientId)
+      .then(setMealLog)
+      .catch(() => {
+        // ignore transient network error
+      });
   }, [activePatientId]);
 
   useEffect(() => {
@@ -68,7 +74,10 @@ export default function MealsPage() {
         vegetarian: vegOnly || undefined,
         q: searchText || undefined,
       })
-      .then(setRecipes);
+      .then(setRecipes)
+      .catch(() => {
+        // ignore transient network error
+      });
   }, [slotFilter, vegOnly, searchText]);
 
   async function handleLogMeal(e: React.FormEvent) {

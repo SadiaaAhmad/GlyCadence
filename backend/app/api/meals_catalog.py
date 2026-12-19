@@ -1155,6 +1155,14 @@ def create_recipe_from_ingredients(
     settings = get_settings()
     if _is_gemini_key_usable(settings.gemini_api_key):
         import json as _json
+        from app.models import PatientPreferences as _PP
+
+        _p_pref = db.scalar(select(_PP).where(_PP.patient_id == patient.id))
+        _ru_note = (
+            "4. Write 'suitability_verdict' and 'steps' in warm, clear Pakistani Roman Urdu (Urdu written in English letters, NOT Arabic script).\n"
+            if (_p_pref and (_p_pref.language or "en") == "roman_urdu")
+            else ""
+        )
         prompt = (
             f"You are a clinical Pakistani & international diabetes chef. Create a delicious, practical {payload.meal_type} recipe using STRICTLY ONLY these exact ingredients and quantities: "
             f"{payload.ingredients_text} (exact computed weights: {used_names}; you may ONLY add water, pinch of salt, or 1 tsp cooking oil if needed). "
@@ -1164,6 +1172,7 @@ def create_recipe_from_ingredients(
             "1. RESPECT the exact amounts the user entered (if they wrote 300g chicken or 4 eggs or 2 cups rice, scale the recipe & nutrition for those EXACT amounts, and mention serving split if the portion is large for blood sugar).\n"
             "2. NEVER add wheat, atta, oats, besan, bread, rice, sugar, or ANY ingredient not listed by the patient.\n"
             "3. Give 4-5 clear, specific cooking steps with real heat levels and cooking minutes.\n"
+            f"{_ru_note}"
             "Return STRICT JSON ONLY (no markdown fences): "
             '{"recipe_title":"...", "carbs_g":14.5, "sugar_g":2.1, "fibre_g":3.4, "protein_g":22.0, "fat_g":11.0, "calories_kcal":245, "estimated_gl":4.2, '
             '"suitability_verdict":"1-2 concise sentences on whether this exact quantity suits their current glucose and if they should split servings", '

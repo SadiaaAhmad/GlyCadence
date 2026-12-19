@@ -115,6 +115,8 @@ class CareHubScreen extends StatelessWidget {
                 onChanged: (_) => onToggleTheme(),
               ),
               const Divider(height: 1),
+              _RomanUrduToggleTile(api: api, patientId: patientId),
+              const Divider(height: 1),
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.help_outline),
@@ -166,6 +168,77 @@ class CareHubScreen extends StatelessWidget {
       await api.updatePatientName(patientId, ctrl.text.trim());
       onProfileChanged();
     }
+  }
+}
+
+class _RomanUrduToggleTile extends StatefulWidget {
+  final GlyApiClient api;
+  final String patientId;
+  const _RomanUrduToggleTile({required this.api, required this.patientId});
+
+  @override
+  State<_RomanUrduToggleTile> createState() => _RomanUrduToggleTileState();
+}
+
+class _RomanUrduToggleTileState extends State<_RomanUrduToggleTile> {
+  bool _romanUrdu = false;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant _RomanUrduToggleTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.patientId != oldWidget.patientId) _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final prefs = await widget.api.getPreferences(widget.patientId);
+      if (mounted) {
+        setState(() => _romanUrdu = (prefs['language'] ?? 'en').toString() == 'roman_urdu');
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _toggle(bool v) async {
+    setState(() {
+      _romanUrdu = v;
+      _saving = true;
+    });
+    try {
+      await widget.api.updatePreferences(widget.patientId, {'language': v ? 'roman_urdu' : 'en'});
+      if (mounted) {
+        showGlyToast(
+          context,
+          v ? 'Cadie & Kindred will now talk in Roman Urdu!' : 'Switched AI replies back to English.',
+          isSuccess: true,
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _romanUrdu = !v);
+        showGlyToast(context, 'Could not save language setting: $e', isError: true);
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SwitchListTile(
+      dense: true,
+      title: const Text('Roman Urdu (AI Replies)', style: TextStyle(fontWeight: FontWeight.w600)),
+      subtitle: const Text('Cadie & Kindred talk in Urdu (English letters)', style: TextStyle(fontSize: 11.5)),
+      secondary: const Icon(Icons.translate_rounded, color: GlyTheme.coral),
+      value: _romanUrdu,
+      onChanged: _saving ? null : _toggle,
+    );
   }
 }
 

@@ -72,6 +72,7 @@ class PreferencesUpdateRequest(BaseModel):
     budget_tier: Literal["low", "medium", "high"] | None = None
     city: str | None = Field(default=None, max_length=64)
     gentle_mode: bool | None = None
+    language: Literal["en", "roman_urdu"] | None = None
     target_low_mg_dl: float | None = Field(default=None, ge=55.0, le=110.0)
     target_high_mg_dl: float | None = Field(default=None, ge=120.0, le=260.0)
     emergency_contact_name: str | None = Field(default=None, max_length=128)
@@ -639,6 +640,7 @@ def get_preferences(
         "budget_tier": prefs.budget_tier,
         "city": prefs.city,
         "gentle_mode": prefs.gentle_mode,
+        "language": prefs.language or "en",
         "target_low_mg_dl": prefs.target_low_mg_dl,
         "target_high_mg_dl": prefs.target_high_mg_dl,
         "emergency_contact_name": prefs.emergency_contact_name,
@@ -666,6 +668,8 @@ def update_preferences(
         prefs.city = payload.city
     if payload.gentle_mode is not None:
         prefs.gentle_mode = payload.gentle_mode
+    if payload.language is not None:
+        prefs.language = payload.language
     if payload.target_low_mg_dl is not None:
         prefs.target_low_mg_dl = payload.target_low_mg_dl
     if payload.target_high_mg_dl is not None:
@@ -1117,8 +1121,36 @@ def clear_kindred_chat_history(
     db.commit()
 
 
-def _kindred_topic_fallback(text: str, prev_count: int) -> str:
+def _kindred_topic_fallback(text: str, prev_count: int, *, roman_urdu: bool = False) -> str:
     low = text.lower().strip()
+    if roman_urdu:
+        if any(w in low for w in ("hi", "hello", "hey", "salam", "assalam", "need to talk", "baat", "karni", "sun")) and len(low) < 45:
+            return (
+                "Assalam-o-Alaikum! Main bilkul yahin hoon aur aap ki baat dhyan se sun rahi hoon. "
+                "Aaram se jo bhi aapke dil mein hai share karein — kya chal raha hai aaj?"
+            )
+        if any(w in low for w in ("anxious", "anxiety", "panic", "worried", "exam", "exams", "stress", "stressed", "tension", "pareshan")):
+            return (
+                "Lagta hai aap par kaafi pressure aur tension hai, aur aise waqt mein bechaini hona bilkul natural hai. "
+                "Abhi 1 minute ke liye gehri saans lein (4 seconds andar, 6 seconds bahar) taake zehen thoda halka ho. "
+                "Sab se zyada kis baat ki tension ho rahi hai is waqt?"
+            )
+        if any(w in low for w in ("sad", "cry", "crying", "depress", "udaas", "rona", "hurt", "empty", "akela", "lonely")):
+            return (
+                "Mujhe afsos hai ke aap is waqt udaas ya heavy feel kar rahi hain. "
+                "Aap ko akele yeh sab bardasht karne ki zaroorat nahi hai — main aap ke saath hoon. "
+                "Kya aaj koi khaas baat hui ya kaafi din se dil bhaari hai?"
+            )
+        if any(w in low for w in ("sleep", "insomnia", "neend", "tired", "thak", "exhaust", "fatigue", "burnout")):
+            return (
+                "Jab neend poori na ho ya thakaan zyada ho toh har cheez aur mushkil lagti hai. "
+                "Aap ko apni sehat aur aaram ka poora haq hai. "
+                "Kya raat ko neend aane mein mushkil ho rahi hai ya din bhar energy low rehti hai?"
+            )
+        return (
+            "Shukriya ke aap ne apni feeling mujh se share ki. "
+            "Jo bhi aap mehsoos kar rahi hain woh bilkul valid hai — aaram se aur batayein, main sun rahi hoon."
+        )
     if any(w in low for w in ("hi", "hello", "hey", "salam", "assalam", "need to talk", "can we talk", "are you there")) and len(low) < 45:
         return (
             "I'm right here with you, and I'm listening. Take your time — you don't have to organize your thoughts perfectly. "
@@ -1249,13 +1281,22 @@ def talk_to_kindred(
         refresh_patient=False,
     )
 
+    prefs_k = db.scalar(select(PatientPreferences).where(PatientPreferences.patient_id == patient.id))
+    roman_urdu = bool(prefs_k and (prefs_k.language or "en") == "roman_urdu")
+
     settings = get_settings()
     reply = ""
     mode = "deterministic_fallback"
     if payload.mode != "deterministic_fallback" and _is_gemini_key_usable(settings.gemini_api_key):
+        lang_rule = (
+            "- LANGUAGE: The user turned ON Roman Urdu mode. Write your ENTIRE reply in warm, natural Pakistani Roman Urdu using ONLY English/Latin alphabets (e.g., 'Main samajh sakti hoon aap kitna pressure feel kar rahi hain...'). Do NOT use Urdu Arabic script.\n"
+            if roman_urdu
+            else ""
+        )
         prompt = (
             f"You are Kindred, a warm, deeply empathetic mental health & emotional wellbeing companion talking with {patient.display_name}.\n"
             "IMPORTANT:\n"
+            f"{lang_rule}"
             "- Listen first to what they ACTUALLY just said and continue the conversation naturally from the history & learned memory below so they feel genuinely known and remembered.\n"
             "- Do NOT repeat the same canned line or keep bringing up 'diabetes' or lecturing about blood sugar unless they specifically mention diabetes or a physical symptom.\n"
             f"- Background context (only mention gently if directly relevant): latest glucose {round(latest_g) if latest_g else 'unknown'} mg/dL.\n\n"
@@ -1275,7 +1316,7 @@ def talk_to_kindred(
             mode = "gemini"
 
     if not reply:
-        reply = _kindred_topic_fallback(text, len(prev_msgs))
+        reply = _kindred_topic_fallback(text, len(prev_msgs), roman_urdu=roman_urdu)
 
     k_msg = ChatMessage(
         id=uuid.uuid4(),
