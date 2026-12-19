@@ -48,7 +48,18 @@ async function fetchJson<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (token) {
     headers.set("Authorization", `Bearer ${token}`);
   }
-  const resp = await fetch(`${API_BASE_URL}${path}`, { ...init, headers });
+  const method = (init.method ?? "GET").toUpperCase();
+  let resp: Response;
+  try {
+    resp = await fetch(`${API_BASE_URL}${path}`, { ...init, headers });
+  } catch (err) {
+    if (method === "GET") {
+      await new Promise((r) => setTimeout(r, 900));
+      resp = await fetch(`${API_BASE_URL}${path}`, { ...init, headers });
+    } else {
+      throw err;
+    }
+  }
   if (resp.status === 401 && !path.startsWith("/api/v1/auth/")) {
     setStoredToken(null);
     if (typeof window !== "undefined") {
