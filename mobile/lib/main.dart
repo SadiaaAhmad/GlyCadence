@@ -30,6 +30,7 @@ class _GlyCadenceAppState extends State<GlyCadenceApp> {
   bool _booting = true;
   bool _dark = false;
   int _tabIndex = 0;
+  final Set<int> _visitedTabs = {0};
   String? _pendingCadiePrompt;
   String _patientName = 'Patient';
   List<Map<String, dynamic>> _patients = [];
@@ -148,7 +149,12 @@ class _GlyCadenceAppState extends State<GlyCadenceApp> {
                             final chosen = _patients.firstWhere((p) => p['id'].toString() == pid, orElse: () => _patients.first);
                             await _api.setActivePatientId(pid);
                             if (mounted) {
-                              setState(() => _patientName = (chosen['display_name'] ?? 'Patient').toString());
+                              setState(() {
+                                _patientName = (chosen['display_name'] ?? 'Patient').toString();
+                                _visitedTabs
+                                  ..clear()
+                                  ..add(_tabIndex);
+                              });
                             }
                           },
                           itemBuilder: (_) => _patients
@@ -177,34 +183,46 @@ class _GlyCadenceAppState extends State<GlyCadenceApp> {
                         api: _api,
                         patientId: _api.activePatientId!,
                         patientName: _patientName,
-                        onNavigateTab: (idx) => setState(() => _tabIndex = idx),
+                        onNavigateTab: (idx) => setState(() {
+                          _visitedTabs.add(idx);
+                          _tabIndex = idx;
+                        }),
                         onAskCadie: (prompt) => setState(() {
                           _pendingCadiePrompt = prompt;
+                          _visitedTabs.add(1);
                           _tabIndex = 1;
                         }),
                       ),
-                      AskCadieScreen(
-                        api: _api,
-                        voice: _voice,
-                        patientId: _api.activePatientId!,
-                        pendingPrompt: _pendingCadiePrompt,
-                        onPromptConsumed: () => setState(() => _pendingCadiePrompt = null),
-                      ),
-                      MealsScreen(api: _api, voice: _voice, patientId: _api.activePatientId!),
-                      ExerciseScreen(api: _api, voice: _voice, patientId: _api.activePatientId!),
-                      CareHubScreen(
-                        api: _api,
-                        voice: _voice,
-                        patientId: _api.activePatientId!,
-                        patientName: _patientName,
-                        isDark: _dark,
-                        onToggleTheme: () => setState(() => _dark = !_dark),
-                        onLogout: () async {
-                          await _api.logout();
-                          if (mounted) setState(() {});
-                        },
-                        onProfileChanged: () => _loadActivePatient(),
-                      ),
+                      _visitedTabs.contains(1)
+                          ? AskCadieScreen(
+                              api: _api,
+                              voice: _voice,
+                              patientId: _api.activePatientId!,
+                              pendingPrompt: _pendingCadiePrompt,
+                              onPromptConsumed: () => setState(() => _pendingCadiePrompt = null),
+                            )
+                          : const SizedBox.shrink(),
+                      _visitedTabs.contains(2)
+                          ? MealsScreen(api: _api, voice: _voice, patientId: _api.activePatientId!)
+                          : const SizedBox.shrink(),
+                      _visitedTabs.contains(3)
+                          ? ExerciseScreen(api: _api, voice: _voice, patientId: _api.activePatientId!)
+                          : const SizedBox.shrink(),
+                      _visitedTabs.contains(4)
+                          ? CareHubScreen(
+                              api: _api,
+                              voice: _voice,
+                              patientId: _api.activePatientId!,
+                              patientName: _patientName,
+                              isDark: _dark,
+                              onToggleTheme: () => setState(() => _dark = !_dark),
+                              onLogout: () async {
+                                await _api.logout();
+                                if (mounted) setState(() {});
+                              },
+                              onProfileChanged: () => _loadActivePatient(),
+                            )
+                          : const SizedBox.shrink(),
                     ],
                   ),
                   bottomNavigationBar: SafeArea(
@@ -245,7 +263,10 @@ class _GlyCadenceAppState extends State<GlyCadenceApp> {
   Widget _navItem(int idx, IconData icon, String label) {
     final active = _tabIndex == idx;
     return GestureDetector(
-      onTap: () => setState(() => _tabIndex = idx),
+      onTap: () => setState(() {
+        _visitedTabs.add(idx);
+        _tabIndex = idx;
+      }),
       behavior: HitTestBehavior.opaque,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),

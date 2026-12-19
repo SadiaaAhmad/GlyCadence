@@ -856,51 +856,14 @@ def run_roza_guide_agent(
     if _cached_r and (_time.monotonic() - _cached_r[0]) < 900.0:
         return _cached_r[1]
 
-    # Personalize Suhoor & Iftar dynamically via Gemini based on actual glucose track
+    # Kick off non-blocking background Gemini enrichment into _RAMADAN_AI_CACHE
+    import threading as _threading
     from app.agents.llm import _is_gemini_key_usable, synthesize_plain_text
     from app.core.config import get_settings
 
     _r_settings = get_settings()
-    if _is_gemini_key_usable(_r_settings.gemini_api_key):
-        import json as _json
-        import re as _re
-
-        _img_map = {
-            "omelette_roti": "/images/meals/omelette_roti.jpg",
-            "daal_roti": "/images/meals/daal_roti.jpg",
-            "chana_chaat": "/images/meals/chana_chaat.jpg",
-            "chicken_tikka": "/images/meals/chicken_tikka.jpg",
-            "karahi_roti": "/images/meals/karahi_roti.jpg",
-        }
-        r_prompt = (
-            "You are a Pakistani diabetes clinician creating a personalized Ramadan Suhoor and Iftar plan.\n"
-            f"Patient: {patient.diabetes_type}, vegetarian={is_veg}, restrictions={restrictions or 'none'}, "
-            f"recent_avg={round(avg_v) if avg_v else 'unknown'} mg/dL, latest={round(latest_v) if latest_v else 'unknown'} mg/dL, "
-            f"highs={has_highs}, lows_or_hypo_med={has_lows}.\n"
-            "Pick authentic Pakistani Suhoor & Iftar specifically adapted to their glucose level "
-            "(if high: ultra-low-GL, no sugary drinks/fried pakoras; if low/hypo risk: slow complex carbs + protein).\n"
-            "Return STRICT JSON ONLY (no markdown fences): "
-            '{"suhoor":{"name":"...","why":"1 short line","guidance":"1 short tip","image_key":"omelette_roti|daal_roti","steps":["step 1","step 2","step 3"]},'
-            '"iftar":{"name":"...","why":"1 short line","guidance":"1 short tip","image_key":"chana_chaat|chicken_tikka|karahi_roti","steps":["step 1","step 2","step 3"]}}'
-        )
-        ok, raw_r, _ = synthesize_plain_text(r_prompt, api_key=_r_settings.gemini_api_key or "", model=_r_settings.gemini_model)
-        if ok and raw_r:
-            try:
-                parsed = _json.loads(_re.sub(r"^```(?:json)?|```$", "", raw_r.strip(), flags=_re.MULTILINE).strip())
-                if isinstance(parsed.get("suhoor"), dict) and parsed["suhoor"].get("name"):
-                    suhoor_name = str(parsed["suhoor"]["name"])
-                    suhoor_why = str(parsed["suhoor"].get("why", suhoor_why))
-                    suhoor_guidance = str(parsed["suhoor"].get("guidance", suhoor_guidance))
-                    suhoor_img = _img_map.get(str(parsed["suhoor"].get("image_key", "")), suhoor_img)
-                    suhoor_steps = [str(x) for x in (parsed["suhoor"].get("steps") or suhoor_steps)][:4]
-                if isinstance(parsed.get("iftar"), dict) and parsed["iftar"].get("name"):
-                    iftar_name = str(parsed["iftar"]["name"])
-                    iftar_why = str(parsed["iftar"].get("why", iftar_why))
-                    iftar_guidance = str(parsed["iftar"].get("guidance", iftar_guidance))
-                    iftar_img = _img_map.get(str(parsed["iftar"].get("image_key", "")), iftar_img)
-                    iftar_steps = [str(x) for x in (parsed["iftar"].get("steps") or iftar_steps)][:4]
-            except Exception:
-                pass
+    _r_inflight: set[tuple] = getattr(run_roza_guide_agent, "_inflight", set())
+    setattr(run_roza_guide_agent, "_inflight", _r_inflight)
 
     findings = [
         SubAgentFinding(
@@ -944,6 +907,60 @@ def run_roza_guide_agent(
         data_used={"city": city, "hypo_days": hypo_days},
     ).to_dict()
     _RAMADAN_AI_CACHE[_r_cache_key] = (_time.monotonic(), res_out)
+
+    if _is_gemini_key_usable(_r_settings.gemini_api_key) and _r_cache_key not in _r_inflight:
+        _r_inflight.add(_r_cache_key)
+        _base_res = dict(res_out)
+        _p_type_r = patient.diabetes_type
+
+        def _bg_ramadan() -> None:
+            import json as _json
+            import re as _re
+            try:
+                _img_map = {
+                    "omelette_roti": "/images/meals/omelette_roti.jpg",
+                    "daal_roti": "/images/meals/daal_roti.jpg",
+                    "chana_chaat": "/images/meals/chana_chaat.jpg",
+                    "chicken_tikka": "/images/meals/chicken_tikka.jpg",
+                    "karahi_roti": "/images/meals/karahi_roti.jpg",
+                }
+                r_prompt = (
+                    "You are a Pakistani diabetes clinician creating a personalized Ramadan Suhoor and Iftar plan.\n"
+                    f"Patient: {_p_type_r}, vegetarian={is_veg}, restrictions={restrictions or 'none'}, "
+                    f"recent_avg={round(avg_v) if avg_v else 'unknown'} mg/dL, latest={round(latest_v) if latest_v else 'unknown'} mg/dL, "
+                    f"highs={has_highs}, lows_or_hypo_med={has_lows}.\n"
+                    "Pick authentic Pakistani Suhoor & Iftar specifically adapted to their glucose level.\n"
+                    "Return STRICT JSON ONLY (no markdown fences): "
+                    '{"suhoor":{"name":"...","why":"1 short line","guidance":"1 short tip","image_key":"omelette_roti|daal_roti","steps":["step 1","step 2","step 3"]},'
+                    '"iftar":{"name":"...","why":"1 short line","guidance":"1 short tip","image_key":"chana_chaat|chicken_tikka|karahi_roti","steps":["step 1","step 2","step 3"]}}'
+                )
+                ok, raw_r, _ = synthesize_plain_text(r_prompt, api_key=_r_settings.gemini_api_key or "", model=_r_settings.gemini_model)
+                if not ok or not raw_r:
+                    return
+                parsed = _json.loads(_re.sub(r"^```(?:json)?|```$", "", raw_r.strip(), flags=_re.MULTILINE).strip())
+                updated_card = dict(_base_res["cards"][0])
+                if isinstance(parsed.get("suhoor"), dict) and parsed["suhoor"].get("name"):
+                    updated_card["suhoor_name"] = str(parsed["suhoor"]["name"])
+                    updated_card["suhoor_why"] = str(parsed["suhoor"].get("why", updated_card["suhoor_why"]))
+                    updated_card["suhoor_guidance"] = str(parsed["suhoor"].get("guidance", updated_card["suhoor_guidance"]))
+                    updated_card["suhoor_image_url"] = _img_map.get(str(parsed["suhoor"].get("image_key", "")), updated_card["suhoor_image_url"])
+                    updated_card["suhoor_steps"] = [str(x) for x in (parsed["suhoor"].get("steps") or updated_card["suhoor_steps"])][:4]
+                if isinstance(parsed.get("iftar"), dict) and parsed["iftar"].get("name"):
+                    updated_card["iftar_name"] = str(parsed["iftar"]["name"])
+                    updated_card["iftar_why"] = str(parsed["iftar"].get("why", updated_card["iftar_why"]))
+                    updated_card["iftar_guidance"] = str(parsed["iftar"].get("guidance", updated_card["iftar_guidance"]))
+                    updated_card["iftar_image_url"] = _img_map.get(str(parsed["iftar"].get("image_key", "")), updated_card["iftar_image_url"])
+                    updated_card["iftar_steps"] = [str(x) for x in (parsed["iftar"].get("steps") or updated_card["iftar_steps"])][:4]
+                updated_res = dict(_base_res)
+                updated_res["cards"] = [updated_card]
+                _RAMADAN_AI_CACHE[_r_cache_key] = (_time.monotonic(), updated_res)
+            except Exception:
+                pass
+            finally:
+                _r_inflight.discard(_r_cache_key)
+
+        _threading.Thread(target=_bg_ramadan, daemon=True).start()
+
     return res_out
 
 

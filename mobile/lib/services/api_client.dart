@@ -9,6 +9,7 @@ class GlyApiClient {
 
   static const _defaultBaseUrl = 'https://glycadence-production.up.railway.app';
 
+  final http.Client _client = http.Client();
   String baseUrl = _defaultBaseUrl;
   String? token;
   String? activePatientId;
@@ -63,19 +64,19 @@ class GlyApiClient {
     final uri = Uri.parse('$baseUrl$path');
     http.Response res;
     if (method == 'GET') {
-      res = await http.get(uri, headers: _headers()).timeout(const Duration(seconds: 25));
+      res = await _client.get(uri, headers: _headers()).timeout(const Duration(seconds: 30));
     } else if (method == 'POST') {
-      res = await http
+      res = await _client
           .post(uri, headers: _headers(), body: jsonEncode(body ?? {}))
-          .timeout(const Duration(seconds: 35));
+          .timeout(const Duration(seconds: 45));
     } else if (method == 'PUT') {
-      res = await http
+      res = await _client
           .put(uri, headers: _headers(), body: jsonEncode(body ?? {}))
-          .timeout(const Duration(seconds: 25));
+          .timeout(const Duration(seconds: 30));
     } else if (method == 'PATCH') {
-      res = await http
+      res = await _client
           .patch(uri, headers: _headers(), body: jsonEncode(body ?? {}))
-          .timeout(const Duration(seconds: 25));
+          .timeout(const Duration(seconds: 30));
     } else {
       throw Exception('Unsupported method $method');
     }

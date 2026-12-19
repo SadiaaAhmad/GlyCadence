@@ -49,14 +49,16 @@ class _TodayScreenState extends State<TodayScreen> {
       final results = await Future.wait([
         widget.api.getTodayOverview(widget.patientId),
         widget.api.getGlucoseReadings(widget.patientId, days: 7),
-        widget.api.getMealPlan(widget.patientId),
       ]);
       if (!mounted) return;
       setState(() {
         _overview = results[0];
         _readings = results[1];
-        _mealPlan = results[2];
       });
+      // Warm meal plan silently in the background without blocking Today
+      widget.api.getMealPlan(widget.patientId).then((p) {
+        if (mounted) setState(() => _mealPlan = p);
+      }).catchError((_) {});
     } catch (e) {
       if (mounted) {
         setState(() => _error = 'Could not reach server. Check your connection and try again.');
