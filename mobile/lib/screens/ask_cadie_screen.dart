@@ -32,6 +32,7 @@ class _AskCadieScreenState extends State<AskCadieScreen> {
   bool _sending = false;
   bool _listening = false;
   bool _voiceAutoSpeak = false;
+  int? _speakingIdx;
   String _partialSpeech = '';
 
   @override
@@ -248,9 +249,24 @@ class _AskCadieScreenState extends State<AskCadieScreen> {
                                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                                           minimumSize: Size.zero,
                                         ),
-                                        onPressed: () => widget.voice.speak((m['content'] ?? '').toString()),
-                                        icon: const Icon(Icons.volume_up, size: 15, color: GlyTheme.coral),
-                                        label: const Text('Listen', style: TextStyle(fontSize: 11.5)),
+                                        onPressed: () async {
+                                          if (_speakingIdx == idx) {
+                                            await widget.voice.stopSpeaking();
+                                            if (mounted) setState(() => _speakingIdx = null);
+                                          } else {
+                                            setState(() => _speakingIdx = idx);
+                                            await widget.voice.speak((m['content'] ?? '').toString());
+                                          }
+                                        },
+                                        icon: Icon(
+                                          _speakingIdx == idx ? Icons.stop_circle_outlined : Icons.volume_up,
+                                          size: 15,
+                                          color: GlyTheme.coral,
+                                        ),
+                                        label: Text(
+                                          _speakingIdx == idx ? 'Stop' : 'Listen',
+                                          style: const TextStyle(fontSize: 11.5),
+                                        ),
                                       ),
                                     ),
                                   ],

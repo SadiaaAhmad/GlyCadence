@@ -449,6 +449,26 @@ class _TodayScreenState extends State<TodayScreen> {
                               minY: 50,
                               maxY: chartMaxY,
                               clipData: const FlClipData.all(),
+                              lineTouchData: LineTouchData(
+                                handleBuiltInTouches: true,
+                                touchTooltipData: LineTouchTooltipData(
+                                  tooltipMargin: 42,
+                                  fitInsideHorizontally: true,
+                                  fitInsideVertically: true,
+                                  getTooltipItems: (touchedSpots) => touchedSpots
+                                      .map(
+                                        (s) => LineTooltipItem(
+                                          '${s.y.round()} mg/dL',
+                                          const TextStyle(
+                                            color: Colors.white,
+                                            fontWeight: FontWeight.w800,
+                                            fontSize: 12.5,
+                                          ),
+                                        ),
+                                      )
+                                      .toList(),
+                                ),
+                              ),
                               gridData: FlGridData(
                                 show: true,
                                 drawVerticalLine: false,

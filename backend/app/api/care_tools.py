@@ -1019,9 +1019,9 @@ def talk_to_kindred(
         patient=patient,
         query=f"diabetes mental wellbeing stress sleep symptoms {text}",
         categories=["wellbeing", "glycemic_targets"],
-        top_k=4,
+        top_k=3,
         include_patient_records=True,
-        refresh_patient=True,
+        refresh_patient=False,
     )
     rag_block = "\n".join(f"[{c.citation_id}] ({c.source_title}): {c.snippet}" for c in rag_chunks)
 

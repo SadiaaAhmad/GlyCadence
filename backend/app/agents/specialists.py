@@ -161,20 +161,18 @@ def run_rhythm_agent(db: Session, patient: Patient, readings: list[GlucoseReadin
         )
     )
 
-    # Sub-agent 2: Daily Rhythm (hourly medians)
-    hour_buckets: dict[int, list[float]] = {h: [] for h in range(24)}
-    for p in cgm_pts:
-        hour_buckets[p.recorded_at.hour].append(p.glucose_mg_dl)
-    hour_medians = {h: round(median(v), 1) for h, v in hour_buckets.items() if v}
-    if len(hour_medians) >= 8:
-        hi_h = max(hour_medians, key=lambda h: hour_medians[h])
-        lo_h = min(hour_medians, key=lambda h: hour_medians[h])
+    # Sub-agent 2: Recent Range (uses the newest 30 readings so newly logged values show immediately)
+    recent_slice = [float(p.glucose_mg_dl) for p in pts_for_latest[-30:]]
+    if len(recent_slice) >= 3:
+        hi_v = round(max(recent_slice))
+        lo_v = round(min(recent_slice))
+        avg_v = round(sum(recent_slice) / len(recent_slice))
         findings.append(
             SubAgentFinding(
                 id="rhy_daily_rhythm",
                 kind="daily_rhythm",
-                plain_text_template="Sugar tended to be highest around {hi_hour}:00 ({hi_val} mg/dL) and lowest around {lo_hour}:00 ({lo_val} mg/dL).",
-                values={"hi_hour": hi_h, "hi_val": round(hour_medians[hi_h]), "lo_hour": lo_h, "lo_val": round(hour_medians[lo_h])},
+                plain_text_template="Across your recent {n} readings, sugar ranged from {lo} to {hi} mg/dL (average {avg} mg/dL).",
+                values={"n": len(recent_slice), "lo": lo_v, "hi": hi_v, "avg": avg_v},
                 confidence="high",
             )
         )
