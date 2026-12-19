@@ -17,6 +17,7 @@ import {
   Send,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Volume2,
   VolumeX,
   X,
@@ -94,8 +95,12 @@ function AskCadieContent() {
       setMessages([]);
       return;
     }
-    const list = await apiClient.getChatMessages(activePatientId, activeSessionId);
-    setMessages(list);
+    try {
+      const list = await apiClient.getChatMessages(activePatientId, activeSessionId);
+      setMessages(list);
+    } catch {
+      // ignore transient errors
+    }
   }, [activePatientId, activeSessionId]);
 
   useEffect(() => {
@@ -146,6 +151,18 @@ function AskCadieContent() {
     void loadSessions();
   }
 
+  async function handleDeleteSession(sid: string) {
+    if (!activePatientId) return;
+    if (typeof window !== "undefined" && !window.confirm("Delete this saved conversation?")) return;
+    await apiClient.deleteChatSession(activePatientId, sid);
+    if (activeSessionId === sid) {
+      setActiveSessionId("");
+      setMessages([]);
+      setLastTurnMeta(null);
+    }
+    void loadSessions();
+  }
+
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!input.trim()) return;
@@ -186,21 +203,33 @@ function AskCadieContent() {
             <p className="text-xs text-[var(--text-muted)] p-2">No saved conversations yet. Say hello to Cadie!</p>
           ) : (
             sessions.map((s) => (
-              <button
+              <div
                 key={s.id}
-                type="button"
-                onClick={() => setActiveSessionId(s.id)}
-                className={`w-full text-left rounded-[14px] p-3 text-xs transition-colors border ${
+                className={`flex items-center gap-1 rounded-[14px] p-2.5 text-xs transition-colors border ${
                   s.id === activeSessionId
                     ? "bg-[var(--bg-muted)] border-[#FF4D4D]/50 font-medium"
                     : "border-transparent hover:bg-[var(--bg-muted)]/60"
                 }`}
               >
-                <div className="font-semibold truncate">{s.title}</div>
-                {s.last_message_preview && (
-                  <div className="text-[var(--text-muted)] truncate mt-0.5">{s.last_message_preview}</div>
-                )}
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveSessionId(s.id)}
+                  className="flex-1 min-w-0 text-left"
+                >
+                  <div className="font-semibold truncate">{s.title}</div>
+                  {s.last_message_preview && (
+                    <div className="text-[var(--text-muted)] truncate mt-0.5">{s.last_message_preview}</div>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteSession(s.id)}
+                  title="Delete chat"
+                  className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[#FF4D4D] hover:bg-[#FF4D4D]/10"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
             ))
           )}
         </div>

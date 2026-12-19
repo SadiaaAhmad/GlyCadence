@@ -87,19 +87,19 @@ def classify_intents(message: str) -> list[str]:
     low = message.lower().strip()
     intents: list[str] = []
 
-    if re.search(r"\b(exercise|walk|walking|gym|workout|active|activity|steps|stretch|strength)\b", low):
+    if re.search(r"\b(exercises?|walk(?:ing|s)?|gym|workouts?|active|activity|steps?|stretch(?:ing)?|strength|fitness|move)\b", low):
         intents.append("exercise")
-    if re.search(r"\b(ramadan|roza|fast|fasting|suhoor|sehri|iftar)\b", low):
+    if re.search(r"\b(ramadan|roza|fast(?:ing)?|suhoor|sehri|iftar)\b", low):
         intents.append("fasting")
-    if re.search(r"\b(meals?|eat|eating|foods?|lunch(?:es)?|dinners?|breakfasts?|snacks?|roti|rice|paratha|biryani|daal|recipe|recipes|sugar\s+in|carbs?|vegetarian|vegan|suhoor|iftar)\b", low):
+    if re.search(r"\b(meals?|eat(?:ing)?|foods?|lunch(?:es)?|dinners?|breakfasts?|snacks?|roti|rice|paratha|biryani|daal|recipes?|sugar\s+in|carbs?|vegetarian|vegan|diet|hungry|cook(?:ing)?)\b", low):
         intents.append("meal_advice")
-    if re.search(r"\b(med|medicine|tablet|pill|dose|metformin|gliclazide|insulin|refill|skip|missed)\b", low):
+    if re.search(r"\b(meds?|medicines?|medications?|tablets?|pills?|doses?|drugs?|prescriptions?|metformin|gliclazide|insulin|refills?|skipp?(?:ed|ing)?|missed)\b", low):
         intents.append("medicine_question")
-    if re.search(r"\b(stress|tired|fatigue|sleep|anxious|overwhelmed|burnout|sad|mood|sick|fever|ill)\b", low):
+    if re.search(r"\b(stress(?:ed)?|tired|fatigue|sleep(?:ing)?|anxious|anxiety|overwhelmed|burnout|sad|depress(?:ed|ion)?|lonely|mood|mental|sick|fever|ill|headache|feeling)\b", low):
         intents.append("feeling_unwell")
-    if re.search(r"\b(doctor|visit|appointment|clinician|report|questions)\b", low):
+    if re.search(r"\b(doctors?|visits?|appointments?|clinicians?|reports?|questions?|checkups?)\b", low):
         intents.append("visit_prep")
-    if re.search(r"\b(glucose|sugar|trend|spike|high|low|night|overnight|morning|target|average|steady|curve)\b", low):
+    if re.search(r"\b(glucose|sugar|trends?|spikes?|highs?|lows?|nights?|overnight|mornings?|targets?|average|steady|curves?|readings?)\b", low):
         intents.append("glucose_question")
 
     if not intents:
@@ -480,15 +480,49 @@ def run_cadie_turn(
         }
     )
 
-    # 6. Synthesize question-specific reply (Gemini if enabled, else structured fallback)
+    # Allow standard clinical reference numbers + all numbers from RAG chunks & active doses
+    allowed_numbers.update({1.0, 2.0, 3.0, 4.0, 5.0, 7.0, 10.0, 14.0, 15.0, 20.0, 24.0, 30.0, 70.0, 100.0, 150.0, 180.0, 250.0, 2025.0})
+    for ch in retrieved_chunks:
+        for m_num in re.findall(r"-?\d+(?:\.\d+)?", ch.snippet or ""):
+            try:
+                allowed_numbers.add(float(m_num))
+            except ValueError:
+                pass
+    for m in meds:
+        for m_num in re.findall(r"\d+(?:\.\d+)?", f"{m.recorded_dose or ''} {m.prescribed_schedule or ''}"):
+            try:
+                allowed_numbers.add(float(m_num))
+            except ValueError:
+                pass
+
+    # 6. Synthesize question-specific reply (Gemini if enabled, else structured question-aware fallback)
     settings = get_settings()
     use_gemini = mode in ("auto", "gemini") and _is_gemini_key_usable(settings.gemini_api_key)
     execution_mode = "deterministic_fallback"
     draft_text = ""
+    prioritized: list[str] = []
+
+    # Load last 6 messages in this session for true multi-turn context
+    recent_msgs = list(
+        db.scalars(
+            select(ChatMessage)
+            .where(ChatMessage.session_id == session.id, ChatMessage.id != patient_message.id)
+            .order_by(ChatMessage.created_at.desc())
+            .limit(6)
+        ).all()
+    )
+    recent_msgs.reverse()
+    history_block = (
+        "\n".join(
+            f"{'Patient' if m.role == 'patient' else 'Cadie'}: {m.content[:240]}"
+            for m in recent_msgs
+        )
+        or "none yet"
+    )
 
     if "smalltalk" in intents and len(intents) == 1:
         rhy_snap = next((f["rendered_text"] for f in rhythm_res["findings"] if f["kind"] == "today_snapshot"), "")
-        draft_text = f"Hi! I'm Cadie, your diabetes companion. {rhy_snap} Ask me about your glucose curve, meal responses, medicines, Ramadan fasting, or getting ready for your doctor visit."
+        draft_text = f"Hi! I'm Cadie, your diabetes companion. {rhy_snap} Ask me anything about your glucose curve, meals, medicines, exercise, Ramadan fasting, or getting ready for your doctor visit."
     else:
         if use_gemini:
             mem_block = "; ".join(m.fact_text for m in active_memories) if active_memories else "none"
@@ -497,7 +531,13 @@ def run_cadie_turn(
                 for c in retrieved_chunks
             )
             recent_meals_str = ", ".join(f"{m.meal_type}: {m.description}" for m in meals[:5]) or "none logged"
-            meds_str = ", ".join(f"{m.medication_name} {m.recorded_dose or ''}".strip() for m in meds) or "none recorded"
+            meds_str = (
+                ", ".join(
+                    f"{m.medication_name} {m.recorded_dose or ''} ({m.prescribed_schedule or 'as prescribed'})".strip()
+                    for m in meds
+                )
+                or "none recorded yet"
+            )
             wb_str = (
                 "; ".join(
                     f"stress {w.stress_score}/5, fatigue {w.fatigue_score}/5, sleep {w.sleep_hours}h, note: {w.mood_notes or ''}"
@@ -505,14 +545,15 @@ def run_cadie_turn(
                 )
                 or "none logged"
             )
-            latest_g_str = f"{round(readings[-1].glucose_mg_dl)} mg/dL" if readings else "no readings yet"
+            latest_g_str = f"{round(readings[-1].glucose_mg_dl)} mg/dL" if readings else "no readings logged yet"
             prompt = (
-                f"You are Cadie, a warm, empathetic personal diabetes companion for {patient.display_name} ({patient.diabetes_type}).\n"
-                f"Patient question: {user_text}\n"
+                f"You are Cadie, a warm, knowledgeable personal diabetes companion for {patient.display_name} ({patient.diabetes_type}).\n"
+                f"Recent conversation:\n{history_block}\n\n"
+                f"Patient's current question: {user_text}\n\n"
                 f"Patient Full Live Record:\n"
                 f"- Latest glucose: {latest_g_str} (total recent readings: {len(readings)})\n"
                 f"- Recent logged meals: {recent_meals_str}\n"
-                f"- Active medicines: {meds_str}\n"
+                f"- Active medicines on file: {meds_str}\n"
                 f"- Recent mental & physical wellbeing: {wb_str}\n"
                 f"- Dietary restrictions/allergies: {', '.join(patient.dietary_restrictions or []) or 'none'}\n"
                 f"- Remembered facts: {mem_block}\n"
@@ -521,53 +562,101 @@ def run_cadie_turn(
                 "Verified numeric findings:\n"
                 + "\n".join(f"- {line}" for line in finding_lines)
                 + "\nRules:\n"
-                "1. Answer the patient's SPECIFIC question directly in 3-5 warm, clear plain-English sentences using their actual glucose, meals, medicines, and wellbeing record above.\n"
-                "2. Do NOT repeat generic low-sugar (70 mg/dL) warnings unless they specifically asked about low sugar or their latest reading is low.\n"
-                "3. Never diagnose, never tell the patient to change or stop a dose, and never label foods good/bad."
+                "1. Directly and clearly answer the patient's EXACT question first (understand casual phrasing or typos like 'sugar study' -> 'sugar steady') in 3-5 warm, plain-English sentences.\n"
+                "2. Personalize using their live glucose, meals, active medicines, and wellbeing record above. If they ask about medicines, clearly list each active medicine on file with its recorded dose and schedule (or let them know none are logged yet so they can add them under Medicines) and remind them to confirm any changes with their doctor.\n"
+                "3. Do NOT repeat generic low-sugar (70 mg/dL) warnings unless they specifically asked about low sugar or their latest reading is low.\n"
+                "4. Safety phrasing rules: NEVER write 'good/bad/healthy/unhealthy food', NEVER write 'caused by' or 'led to' (use 'associated with' or 'may contribute to'), and NEVER write 'take X mg' or 'increase/change your dose' (instead write 'Your active prescription on file lists Metformin 500 mg...')."
             )
             ok, text, _ = synthesize_plain_text(
                 prompt,
                 api_key=settings.gemini_api_key or "",
                 model=settings.gemini_model,
+                temperature=0.3,
             )
             if ok and text.strip():
                 draft_text = text.strip()
                 execution_mode = "gemini"
 
-        if not draft_text:
-            # Rich, question-aware deterministic synthesis using exact sub-agent sentences
-            prioritized: list[str] = []
-            if "low_now" in intents:
-                for f in rhythm_res.get("findings", []):
-                    if f["kind"] in ("low_risk", "low_risk_reassurance"):
-                        prioritized.append(f["rendered_text"])
-            if "fasting" in intents:
-                prioritized.extend(f["rendered_text"] for f in roza_res.get("findings", []))
-            if "medicine_question" in intents:
-                prioritized.extend(f["rendered_text"] for f in dose_res.get("findings", []))
-            if "meal_advice" in intents or "meal_detail" in intents:
-                prioritized.extend(f["rendered_text"] for f in plate_res.get("findings", []))
-            if "feeling_unwell" in intents:
-                prioritized.extend(f["rendered_text"] for f in kindred_res.get("findings", []))
-            if not prioritized:
-                for f in rhythm_res.get("findings", []):
-                    if f["kind"] in ("today_snapshot", "daily_rhythm", "high_watcher", "steadiness"):
-                        prioritized.append(f["rendered_text"])
-                if meals:
-                    prioritized.append(f"Recent logged meals: {', '.join(m.description for m in meals[:3])}.")
-                if wellbeing and wellbeing[0].mood_notes:
-                    prioritized.append(f"Latest wellbeing note: {wellbeing[0].mood_notes[:120]}.")
-            if not prioritized:
-                prioritized.extend(f["rendered_text"] for f in rhythm_res.get("findings", [])[:3])
-            if not prioritized:
-                prioritized = finding_lines[:3]
+        # Build question-specific fallback list (also used if verifier needs to repair a draft)
+        low_q = user_text.lower()
+        prioritized = []
 
+        if "low_now" in intents:
+            for f in rhythm_res.get("findings", []):
+                if f["kind"] in ("low_risk", "low_risk_reassurance"):
+                    prioritized.append(f["rendered_text"])
+
+        if "medicine_question" in intents:
+            if meds:
+                med_summary = "; ".join(
+                    f"{m.medication_name} {m.recorded_dose or ''} ({m.prescribed_schedule or 'as prescribed'})".strip()
+                    for m in meds
+                )
+                prioritized.append(f"Your active medicines on file are: {med_summary}.")
+            else:
+                prioritized.append("You don't have any medicines saved in your Dose Diary yet — open Medicines to add your current prescriptions.")
+            prioritized.extend(f["rendered_text"] for f in dose_res.get("findings", [])[:2])
+            prioritized.append("Always confirm any medicine timing or dose changes with your doctor.")
+
+        if "fasting" in intents:
+            prioritized.extend(f["rendered_text"] for f in roza_res.get("findings", []))
+
+        if "meal_advice" in intents or "meal_detail" in intents:
+            prioritized.extend(f["rendered_text"] for f in plate_res.get("findings", [])[:3])
+            meal_cards = [c for c in plate_res.get("cards", []) if c.get("type") == "meal_card"]
+            if meal_cards:
+                top_names = ", ".join(c.get("name", "") for c in meal_cards[:3] if c.get("name"))
+                if top_names:
+                    prioritized.append(f"Top matched options in your plan right now: {top_names}.")
+
+        if "exercise" in intents:
+            prioritized.extend(f["rendered_text"] for f in mover_res.get("findings", [])[:3])
+
+        if "feeling_unwell" in intents:
+            prioritized.extend(f["rendered_text"] for f in kindred_res.get("findings", [])[:3])
+
+        if "visit_prep" in intents:
+            prioritized.extend(f["rendered_text"] for f in visit_res.get("findings", [])[:3])
+
+        # Handle conceptual/plain-English "what does ... mean" questions (e.g., "what means keep my sugar steady/study")
+        if not prioritized and any(k in low_q for k in ("what mean", "what does", "meaning of", "steady", "study", "target", "tir", "hba1c", "a1c", "spike", "glycaemic", "glycemic", "gl")):
+            if any(k in low_q for k in ("steady", "study", "target", "tir", "spike")):
+                prioritized.append(
+                    "Keeping your sugar steady means keeping readings smoothly inside the 70-180 mg/dL target range without sharp spikes after meals or sudden dips below 70 mg/dL."
+                )
+                prioritized.append(
+                    "Smaller balanced portions with protein and fibre, regular meal timing, and a short 10-15 minute walk after eating can support steadier curves."
+                )
+            elif any(k in low_q for k in ("hba1c", "a1c")):
+                prioritized.append(
+                    "HbA1c reflects your average blood sugar over roughly 2-3 months; pairing it with daily time-in-range (70-180 mg/dL) shows both average levels and day-to-day swings."
+                )
+            elif any(k in low_q for k in ("glycaemic", "glycemic", "gl")):
+                prioritized.append(
+                    "Glycaemic Load (GL) estimates how strongly a serving of food may raise blood sugar — Low GL (10 or under) is gentler, Medium is 11-19, and High is 20+."
+                )
+            rhy_snap = next((f["rendered_text"] for f in rhythm_res.get("findings", []) if f["kind"] == "today_snapshot"), "")
+            if rhy_snap:
+                prioritized.append(rhy_snap)
+
+        if not prioritized:
+            for f in rhythm_res.get("findings", []):
+                if f["kind"] in ("today_snapshot", "daily_rhythm", "glucose_summary", "high_watcher", "steadiness"):
+                    prioritized.append(f["rendered_text"])
+            if meals:
+                prioritized.append(f"Recent logged meals: {', '.join(m.description for m in meals[:3])}.")
+            if not prioritized:
+                prioritized.append(
+                    "I don't see recent glucose readings logged on your profile yet — tap Log Sugar on the Today screen and I'll personalize your daily curve, meals, and guidance right away."
+                )
+
+        if not draft_text:
             mem_prefix = ""
             if memories_added:
                 mem_prefix = f"(Noted for future visits: {', '.join(memories_added)}.) "
             draft_text = mem_prefix + " ".join(prioritized[:4])
 
-    # 6. Safety Check (Phase P4 Verifier, max 1 deterministic safe fallback repair)
+    # 6. Safety Check (Phase P4 Verifier, 1 targeted Gemini repair if needed, else safe question-matched fallback)
     ver = verify_chat_reply(
         reply_text=draft_text,
         allowed_numbers=allowed_numbers,
@@ -577,21 +666,51 @@ def run_cadie_turn(
         repair_attempts=0,
     )
     if not ver.passed:
-        # Repair once by falling back cleanly to verified sub-agent findings
-        repaired_text = " ".join(finding_lines[:4]) if finding_lines else "Here are your latest verified numbers."
-        ver = verify_chat_reply(
-            reply_text=repaired_text,
-            allowed_numbers=allowed_numbers,
-            allowed_regimen_dose_tokens=allowed_dose_tokens,
-            nutrient_values=nutrient_values,
-            urgent_triggered=False,
-            repair_attempts=1,
-        )
-        if ver.passed:
-            draft_text = repaired_text
-            execution_mode = "deterministic_fallback"
-        else:
-            draft_text = "I couldn't produce a fully checked summary for that phrasing. Here are your verified cards below."
+        repaired_via_gemini = False
+        if use_gemini and execution_mode == "gemini":
+            repair_prompt = (
+                f"Rewrite this diabetes companion reply to fix ONLY these safety-checker notes: {ver.failed_details}\n"
+                f"Patient question: {user_text}\n"
+                f"Original reply: {draft_text}\n"
+                "Keep answering the patient's exact question directly in 3-4 warm plain-English sentences. "
+                "Do NOT use ungrounded numbers, do NOT write 'good/bad/healthy food', do NOT write 'caused by'/'led to', "
+                "and do NOT write 'take X mg' or tell them to change a dose (say 'Your active prescription lists...')."
+            )
+            ok_r, rep_txt, _ = synthesize_plain_text(
+                repair_prompt,
+                api_key=settings.gemini_api_key or "",
+                model=settings.gemini_model,
+                temperature=0.2,
+            )
+            if ok_r and rep_txt.strip():
+                ver_rep = verify_chat_reply(
+                    reply_text=rep_txt.strip(),
+                    allowed_numbers=allowed_numbers,
+                    allowed_regimen_dose_tokens=allowed_dose_tokens,
+                    nutrient_values=nutrient_values,
+                    urgent_triggered=False,
+                    repair_attempts=1,
+                )
+                if ver_rep.passed:
+                    draft_text = rep_txt.strip()
+                    ver = ver_rep
+                    repaired_via_gemini = True
+
+        if not repaired_via_gemini:
+            repaired_text = " ".join(prioritized[:4]) if prioritized else (" ".join(finding_lines[:4]) if finding_lines else "Here are your latest verified numbers.")
+            ver = verify_chat_reply(
+                reply_text=repaired_text,
+                allowed_numbers=allowed_numbers,
+                allowed_regimen_dose_tokens=allowed_dose_tokens,
+                nutrient_values=nutrient_values,
+                urgent_triggered=False,
+                repair_attempts=1,
+            )
+            if ver.passed:
+                draft_text = repaired_text
+                execution_mode = "deterministic_fallback"
+            else:
+                draft_text = "I couldn't produce a fully checked summary for that phrasing. Here are your verified cards below."
 
     latest_g = readings[-1].glucose_mg_dl if readings else None
     rag_verification = verify_rag_recommendation(

@@ -766,15 +766,134 @@ def create_recipe_from_ingredients(
     ensure_food_and_recipe_catalog(db)
     all_foods = list(db.scalars(select(FoodItem)).all())
 
-    raw_tokens = [
-        re.sub(r"^(and|with|fresh|some|a|an|\d+(?:\.\d+)?\s*(?:g|gm|grams|cup|cups|tbsp|tsp|pcs|pieces|slice|slices)?)\s+", "", t.strip().lower()).strip()
+    raw_items = [
+        t.strip()
         for t in re.split(r"[,;\n+&]+|\band\b|\bwith\b", payload.ingredients_text, flags=re.IGNORECASE)
         if t.strip()
     ]
-    tokens = [t for t in raw_tokens if t]
 
-    # Built-in per-100g nutrition + standard home serving (grams) for common kitchen items
-    # (grams, carbs_100, sugar_100, fibre_100, protein_100, fat_100, kcal_100, gi)
+    # Parse exact quantity + unit + ingredient name from user input (e.g. "250g chicken", "3 eggs", "1/2 cup rice")
+    UNIT_TO_GRAMS_DEFAULT: dict[str, float] = {
+        "g": 1.0,
+        "gm": 1.0,
+        "gms": 1.0,
+        "gram": 1.0,
+        "grams": 1.0,
+        "kg": 1000.0,
+        "oz": 28.35,
+        "lb": 453.6,
+        "ml": 1.0,
+        "l": 1000.0,
+        "liter": 1000.0,
+        "litre": 1000.0,
+        "cup": 160.0,
+        "cups": 160.0,
+        "tbsp": 15.0,
+        "tablespoon": 15.0,
+        "tablespoons": 15.0,
+        "tsp": 5.0,
+        "teaspoon": 5.0,
+        "teaspoons": 5.0,
+        "spoon": 15.0,
+        "spoons": 15.0,
+        "bowl": 200.0,
+        "bowls": 200.0,
+        "handful": 30.0,
+        "pinch": 1.0,
+        "clove": 4.0,
+        "cloves": 4.0,
+        "slice": 30.0,
+        "slices": 30.0,
+    }
+
+    # Per-piece natural weight for countable items
+    PIECE_GRAMS: dict[str, float] = {
+        "egg": 50.0,
+        "eggs": 50.0,
+        "roti": 45.0,
+        "whole wheat roti": 45.0,
+        "chapati": 45.0,
+        "paratha": 80.0,
+        "naan": 90.0,
+        "bread": 30.0,
+        "whole wheat bread": 30.0,
+        "tomato": 110.0,
+        "tomatoes": 110.0,
+        "onion": 90.0,
+        "potato": 140.0,
+        "carrot": 70.0,
+        "carrots": 70.0,
+        "cucumber": 120.0,
+        "capsicum": 90.0,
+        "bell pepper": 90.0,
+        "apple": 150.0,
+        "banana": 118.0,
+        "mango": 160.0,
+        "orange": 130.0,
+        "pear": 150.0,
+        "date": 8.0,
+        "dates": 8.0,
+        "almond": 1.2,
+        "almonds": 1.2,
+        "walnut": 4.0,
+        "walnuts": 4.0,
+        "lemon": 45.0,
+        "chicken": 120.0,
+        "fish": 120.0,
+    }
+
+    CUP_GRAMS_BY_FOOD: dict[str, float] = {
+        "oats": 80.0,
+        "rice": 158.0,
+        "milk": 240.0,
+        "yogurt": 245.0,
+        "dahi": 245.0,
+        "spinach": 35.0,
+        "lentils": 190.0,
+        "daal": 195.0,
+        "dal": 195.0,
+        "chickpeas": 164.0,
+        "chana": 164.0,
+        "beans": 170.0,
+        "flour": 120.0,
+        "atta": 120.0,
+        "berries": 145.0,
+        "broccoli": 90.0,
+        "cauliflower": 100.0,
+        "peas": 145.0,
+        "corn": 150.0,
+    }
+
+    def _parse_qty_unit_name(raw_item: str) -> tuple[float | None, str | None, str, str]:
+        cleaned = re.sub(r"^(fresh|some|a|an)\s+", "", raw_item.strip(), flags=re.IGNORECASE).strip()
+        qty: float | None = None
+        unit: str | None = None
+        rest = cleaned
+        m_frac = re.match(
+            r"^(?:(\d+)\s+)?(\d+)/(\d+)\s*(g|gm|gms|grams?|kg|oz|lb|ml|l|litres?|liters?|cups?|tbsp|tablespoons?|tsp|teaspoons?|spoons?|bowls?|handful|pinch|cloves?|slices?|pcs?|pieces?|small|medium|large)?\s*(?:of\s+)?(.+)$",
+            cleaned,
+            flags=re.IGNORECASE,
+        )
+        m_num = re.match(
+            r"^(\d+(?:\.\d+)?)\s*(g|gm|gms|grams?|kg|oz|lb|ml|l|litres?|liters?|cups?|tbsp|tablespoons?|tsp|teaspoons?|spoons?|bowls?|handful|pinch|cloves?|slices?|pcs?|pieces?|small|medium|large)?\s*(?:of\s+)?(.+)$",
+            cleaned,
+            flags=re.IGNORECASE,
+        )
+        if m_frac:
+            whole = float(m_frac.group(1) or 0)
+            num = float(m_frac.group(2))
+            den = max(1.0, float(m_frac.group(3)))
+            qty = whole + num / den
+            unit = (m_frac.group(4) or "").lower() or None
+            rest = m_frac.group(5).strip()
+        elif m_num:
+            qty = float(m_num.group(1))
+            unit = (m_num.group(2) or "").lower() or None
+            rest = m_num.group(3).strip()
+        return qty, unit, rest.lower(), raw_item.strip()
+
+    # Built-in per-100g nutrition + default single home serving (grams) when user omits quantity
+    # (default_grams, carbs_100, sugar_100, fibre_100, protein_100, fat_100, kcal_100, gi)
     BUILTIN_NUTRITION: dict[str, tuple[float, float, float, float, float, float, float, float]] = {
         "egg": (100.0, 1.1, 1.1, 0.0, 12.6, 10.6, 155.0, 0.0),
         "eggs": (100.0, 1.1, 1.1, 0.0, 12.6, 10.6, 155.0, 0.0),
@@ -784,6 +903,7 @@ def create_recipe_from_ingredients(
         "carrot": (70.0, 9.6, 4.7, 2.8, 0.9, 0.2, 41.0, 39.0),
         "carrots": (70.0, 9.6, 4.7, 2.8, 0.9, 0.2, 41.0, 39.0),
         "spinach": (100.0, 3.6, 0.4, 2.2, 2.9, 0.4, 23.0, 15.0),
+        "palak": (100.0, 3.6, 0.4, 2.2, 2.9, 0.4, 23.0, 15.0),
         "tomato": (90.0, 3.9, 2.6, 1.2, 0.9, 0.2, 18.0, 15.0),
         "tomatoes": (90.0, 3.9, 2.6, 1.2, 0.9, 0.2, 18.0, 15.0),
         "onion": (60.0, 9.3, 4.2, 1.7, 1.1, 0.1, 40.0, 15.0),
@@ -792,19 +912,23 @@ def create_recipe_from_ingredients(
         "chicken": (120.0, 0.0, 0.0, 0.0, 27.0, 3.6, 165.0, 0.0),
         "fish": (120.0, 0.0, 0.0, 0.0, 22.0, 5.0, 135.0, 0.0),
         "yogurt": (100.0, 4.7, 4.7, 0.0, 3.5, 3.3, 61.0, 35.0),
+        "dahi": (100.0, 4.7, 4.7, 0.0, 3.5, 3.3, 61.0, 35.0),
         "paneer": (80.0, 1.2, 1.2, 0.0, 18.3, 20.8, 265.0, 27.0),
         "cheese": (40.0, 1.3, 0.5, 0.0, 25.0, 33.0, 402.0, 27.0),
         "milk": (150.0, 4.8, 5.0, 0.0, 3.4, 3.3, 61.0, 31.0),
         "apple": (120.0, 13.8, 10.4, 2.4, 0.3, 0.2, 52.0, 36.0),
         "banana": (100.0, 22.8, 12.2, 2.6, 1.1, 0.3, 89.0, 51.0),
         "potato": (100.0, 17.5, 0.8, 2.2, 2.0, 0.1, 77.0, 78.0),
+        "aloo": (100.0, 17.5, 0.8, 2.2, 2.0, 0.1, 77.0, 78.0),
         "rice": (100.0, 28.0, 0.1, 0.4, 2.7, 0.3, 130.0, 73.0),
         "oats": (40.0, 66.3, 1.0, 10.6, 16.9, 6.9, 389.0, 55.0),
         "roti": (45.0, 46.0, 1.5, 6.0, 9.0, 3.5, 250.0, 62.0),
+        "chapati": (45.0, 46.0, 1.5, 6.0, 9.0, 3.5, 250.0, 62.0),
         "whole wheat roti": (45.0, 46.0, 1.5, 6.0, 9.0, 3.5, 250.0, 62.0),
         "olive oil": (5.0, 0.0, 0.0, 0.0, 0.0, 100.0, 884.0, 0.0),
         "oil": (5.0, 0.0, 0.0, 0.0, 0.0, 100.0, 884.0, 0.0),
         "butter": (5.0, 0.1, 0.1, 0.0, 0.9, 81.0, 717.0, 0.0),
+        "ghee": (5.0, 0.0, 0.0, 0.0, 0.0, 99.5, 895.0, 0.0),
         "lemon": (15.0, 9.3, 2.5, 2.8, 1.1, 0.3, 29.0, 20.0),
         "ginger": (5.0, 18.0, 1.7, 2.0, 1.8, 0.8, 80.0, 15.0),
         "bread": (30.0, 49.0, 5.0, 2.7, 9.0, 3.2, 265.0, 75.0),
@@ -840,8 +964,11 @@ def create_recipe_from_ingredients(
         "berries": (100.0, 10.0, 5.0, 3.5, 1.0, 0.3, 45.0, 35.0),
         "orange": (120.0, 11.8, 9.4, 2.4, 0.9, 0.1, 47.0, 43.0),
         "pear": (120.0, 15.2, 9.8, 3.1, 0.4, 0.1, 57.0, 38.0),
-        "dates": (30.0, 75.0, 66.5, 6.7, 1.8, 0.2, 277.0, 42.0),
+        "date": (24.0, 75.0, 66.5, 6.7, 1.8, 0.2, 277.0, 42.0),
+        "dates": (24.0, 75.0, 66.5, 6.7, 1.8, 0.2, 277.0, 42.0),
+        "almond": (25.0, 21.6, 4.4, 12.5, 21.2, 49.9, 579.0, 15.0),
         "almonds": (25.0, 21.6, 4.4, 12.5, 21.2, 49.9, 579.0, 15.0),
+        "walnut": (25.0, 13.7, 2.6, 6.7, 15.2, 65.2, 654.0, 15.0),
         "walnuts": (25.0, 13.7, 2.6, 6.7, 15.2, 65.2, 654.0, 15.0),
         "peanut butter": (20.0, 20.0, 9.0, 6.0, 25.0, 50.0, 588.0, 14.0),
         "chia": (15.0, 42.1, 0.0, 34.4, 16.5, 30.7, 486.0, 15.0),
@@ -850,14 +977,42 @@ def create_recipe_from_ingredients(
         "cream": (30.0, 2.8, 2.8, 0.0, 2.1, 37.0, 340.0, 15.0),
     }
 
+    def _compute_grams(qty: float | None, unit: str | None, food_key: str, default_g: float) -> float:
+        if qty is None:
+            return default_g
+        if unit:
+            if unit in ("cup", "cups") and food_key in CUP_GRAMS_BY_FOOD:
+                return round(qty * CUP_GRAMS_BY_FOOD[food_key], 1)
+            if unit in UNIT_TO_GRAMS_DEFAULT:
+                return round(qty * UNIT_TO_GRAMS_DEFAULT[unit], 1)
+            if unit in ("small",):
+                return round(qty * PIECE_GRAMS.get(food_key, default_g) * 0.75, 1)
+            if unit in ("medium", "pc", "pcs", "piece", "pieces"):
+                return round(qty * PIECE_GRAMS.get(food_key, default_g), 1)
+            if unit in ("large",):
+                return round(qty * PIECE_GRAMS.get(food_key, default_g) * 1.35, 1)
+        if food_key in PIECE_GRAMS:
+            return round(qty * PIECE_GRAMS[food_key], 1)
+        return round(qty * default_g, 1)
+
     ing_list: list[dict[str, Any]] = []
+    parsed_names: list[str] = []
     tot_c = tot_s = tot_f = tot_p = tot_fat = tot_k = tot_gl = 0.0
 
-    for tok in tokens:
-        nut_key = tok if tok in BUILTIN_NUTRITION else (tok.rstrip("s") if tok.rstrip("s") in BUILTIN_NUTRITION else None)
+    for raw_item in raw_items:
+        qty, unit, tok, display_raw = _parse_qty_unit_name(raw_item)
+        if not tok:
+            continue
+        parsed_names.append(tok)
+        nut_key = (
+            tok
+            if tok in BUILTIN_NUTRITION
+            else (tok.rstrip("s") if tok.rstrip("s") in BUILTIN_NUTRITION else next((k for k in BUILTIN_NUTRITION if k in tok), None))
+        )
         if nut_key:
-            g, c100, s100, f100, p100, fat100, k100, gi = BUILTIN_NUTRITION[nut_key]
-            ing_list.append({"name": tok.title(), "grams": g})
+            def_g, c100, s100, f100, p100, fat100, k100, gi = BUILTIN_NUTRITION[nut_key]
+            g = max(1.0, _compute_grams(qty, unit, nut_key, def_g))
+            ing_list.append({"name": display_raw.title(), "grams": round(g, 1)})
             tot_c += c100 * g / 100.0
             tot_s += s100 * g / 100.0
             tot_f += f100 * g / 100.0
@@ -868,7 +1023,6 @@ def create_recipe_from_ingredients(
             tot_gl += (gi * net_c) / 100.0
             continue
 
-        # Word-level match against FoodItem catalog
         matched_food = None
         tok_words = set(re.findall(r"[a-z]+", tok))
         for f in all_foods:
@@ -877,8 +1031,8 @@ def create_recipe_from_ingredients(
                 matched_food = f
                 break
         if matched_food:
-            g = 100.0
-            ing_list.append({"name": matched_food.name, "grams": g})
+            g = max(1.0, _compute_grams(qty, unit, tok, 100.0))
+            ing_list.append({"name": display_raw.title(), "grams": round(g, 1)})
             sub = compute_recipe_nutrition([(g, matched_food)])
             tot_c += sub.carbs_g
             tot_s += sub.sugar_g
@@ -888,16 +1042,16 @@ def create_recipe_from_ingredients(
             tot_k += sub.kcal
             tot_gl += sub.estimated_gl
         else:
-            # Conservative home estimate for an unlisted spice/produce item
-            g = 50.0
-            ing_list.append({"name": tok.title(), "grams": g})
-            tot_c += 4.0
-            tot_s += 1.5
-            tot_f += 1.5
-            tot_p += 1.5
-            tot_fat += 0.5
-            tot_k += 28.0
-            tot_gl += 1.5
+            g = max(1.0, _compute_grams(qty, unit, tok, 50.0))
+            scale = g / 50.0
+            ing_list.append({"name": display_raw.title(), "grams": round(g, 1)})
+            tot_c += 4.0 * scale
+            tot_s += 1.5 * scale
+            tot_f += 1.5 * scale
+            tot_p += 1.5 * scale
+            tot_fat += 0.5 * scale
+            tot_k += 28.0 * scale
+            tot_gl += 1.5 * scale
 
     carbs_g = round(tot_c, 1)
     sugar_g = round(tot_s, 1)
@@ -921,33 +1075,80 @@ def create_recipe_from_ingredients(
     elif gl_band == "Medium":
         verdict = "Suitable in a measured portion; pair with protein or a 15-min walk after eating."
     else:
-        verdict = "Higher carb/sugar load — consider a smaller portion or pairing with extra protein/vegetables."
+        verdict = "Higher carb/sugar load for this amount — consider splitting into 2 servings or pairing with extra protein/vegetables."
 
     if latest_val is not None and latest_val > 180:
-        verdict += f" (Note: your latest reading is {round(latest_val)} mg/dL, so keep sweet/starchy portions small.)"
+        verdict += f" (Note: your latest reading is {round(latest_val)} mg/dL, so keep sweet/starchy portions modest.)"
 
-    used_names = ", ".join(item["name"] for item in ing_list) or payload.ingredients_text
-    steps = [
-        f"Prep only your listed ingredients: {used_names}.",
-        "Cook the savoury protein/vegetables gently with minimal oil (1 tsp) and season as listed; serve any fresh fruit/salad side in a small measured portion.",
-    ]
+    used_names = ", ".join(f"{item['name']} ({round(item['grams'])}g)" for item in ing_list) or payload.ingredients_text
+    joined_p = " ".join(parsed_names)
+    has_egg = any(k in joined_p for k in ("egg",))
+    has_meat = any(k in joined_p for k in ("chicken", "beef", "mutton", "lamb", "fish", "salmon", "tuna"))
+    has_legume = any(k in joined_p for k in ("daal", "dal", "lentil", "chana", "chickpea", "bean"))
+    has_veg = any(k in joined_p for k in ("spinach", "palak", "tomato", "onion", "cucumber", "carrot", "broccoli", "capsicum", "okra", "bhindi", "cabbage", "mushroom", "cauliflower"))
+    has_grain = any(k in joined_p for k in ("rice", "oats", "roti", "chapati", "bread", "paratha", "naan", "potato", "aloo"))
+    has_dairy_fruit = any(k in joined_p for k in ("yogurt", "dahi", "milk", "mango", "apple", "banana", "berries", "strawberry", "date", "almond", "walnut", "chia"))
 
-    recipe_title = f"Custom {payload.meal_type.title()} ({used_names[:42]})"
+    # Build real ingredient-specific recipe title & cooking steps (fallback when Gemini is unavailable)
+    if has_meat and has_veg:
+        recipe_title = f"Homestyle Pan-Seared {payload.meal_type.title()} Skillet"
+        steps = [
+            f"Measure and prep your exact ingredients: {used_names}. Cut the protein into bite-sized pieces and finely chop the vegetables.",
+            "Heat 1 tsp oil in a non-stick skillet over medium heat; sauté aromatics/vegetables for 3–4 minutes until softened.",
+            "Add your protein with a pinch of salt and listed spices, cooking 8–10 minutes until fully cooked through and tender.",
+            "Serve warm immediately" + (" alongside your measured grain/roti portion." if has_grain else " while hot to keep the meal light and high-protein."),
+        ]
+    elif has_egg:
+        recipe_title = f"High-Protein {payload.meal_type.title()} Egg Skillet"
+        steps = [
+            f"Measure your exact portions: {used_names}. Whisk the eggs with a pinch of salt" + (" and chopped vegetables." if has_veg else "."),
+            "Warm a non-stick pan over medium-low heat with 1 tsp oil; sauté any vegetables for 2–3 minutes first.",
+            "Pour in the whisked eggs and cook gently for 3–4 minutes, folding softly until just set.",
+            "Plate warm" + (" with your measured roti/bread on the side." if has_grain else " for a steady low-glycaemic meal."),
+        ]
+    elif has_legume:
+        recipe_title = f"Fibre-Rich Spiced Legume {payload.meal_type.title()}"
+        steps = [
+            f"Measure your exact portions: {used_names}. Rinse lentils/legumes well (or drain if pre-cooked).",
+            "Simmer gently with water and chopped aromatics/vegetables for 12–15 minutes until tender and flavorful.",
+            "Season with salt and your listed spices/lemon, and finish with 1 tsp oil if desired.",
+            "Serve in a measured bowl" + (" paired with your listed grain portion." if has_grain else " for slow-release fibre and protein."),
+        ]
+    elif has_dairy_fruit and not has_meat and not has_egg:
+        recipe_title = f"Balanced {payload.meal_type.title()} Bowl"
+        steps = [
+            f"Measure your exact portions carefully: {used_names}.",
+            "Slice any fresh fruit into bite-sized pieces and layer into a bowl with your dairy/oats base.",
+            "Top with any nuts/seeds listed so healthy fats and protein help slow carbohydrate absorption.",
+            "Enjoy chilled or fresh; if the total carb load is high, split into two measured servings.",
+        ]
+    else:
+        recipe_title = f"Custom {payload.meal_type.title()} ({', '.join(i['name'] for i in ing_list[:3])[:38]})"
+        steps = [
+            f"Wash, chop, and weigh your exact listed ingredients: {used_names}.",
+            "Combine savoury items in a lightly oiled pan over medium heat for 6–8 minutes until tender and cooked through.",
+            "Season simply with salt, water, and your listed herbs/spices without adding unlisted flours or sugars.",
+            "Serve in a measured portion suited to your target blood sugar range.",
+        ]
+
     settings = get_settings()
     if _is_gemini_key_usable(settings.gemini_api_key):
         import json as _json
         prompt = (
-            f"You are a clinical nutritionist. Create a diabetes-friendly {payload.meal_type} recipe using STRICTLY ONLY these ingredients: "
-            f"{payload.ingredients_text} (plus water, pinch of salt, or 1 tsp oil if cooking). "
+            f"You are a clinical Pakistani & international diabetes chef. Create a delicious, practical {payload.meal_type} recipe using STRICTLY ONLY these exact ingredients and quantities: "
+            f"{payload.ingredients_text} (exact computed weights: {used_names}; you may ONLY add water, pinch of salt, or 1 tsp cooking oil if needed). "
             f"Patient latest glucose: {round(latest_val) if latest_val else 'unknown'} mg/dL. "
-            "NEVER add wheat, atta, oats, besan, bread, rice, sugar, or any ingredient not listed by the patient. "
-            "Calculate realistic USDA nutrition for the exact recipe you create. "
+            f"Baseline USDA nutrition calculated for these exact quantities: carbs {carbs_g}g, sugar {sugar_g}g, fibre {fibre_g}g, protein {protein_g}g, fat {fat_g}g, calories {kcal} kcal, GL {estimated_gl}. "
+            "RULES:\n"
+            "1. RESPECT the exact amounts the user entered (if they wrote 300g chicken or 4 eggs or 2 cups rice, scale the recipe & nutrition for those EXACT amounts, and mention serving split if the portion is large for blood sugar).\n"
+            "2. NEVER add wheat, atta, oats, besan, bread, rice, sugar, or ANY ingredient not listed by the patient.\n"
+            "3. Give 4-5 clear, specific cooking steps with real heat levels and cooking minutes.\n"
             "Return STRICT JSON ONLY (no markdown fences): "
             '{"recipe_title":"...", "carbs_g":14.5, "sugar_g":2.1, "fibre_g":3.4, "protein_g":22.0, "fat_g":11.0, "calories_kcal":245, "estimated_gl":4.2, '
-            '"suitability_verdict":"1 concise sentence on whether this suits their current glucose", '
-            '"steps":["step 1","step 2","step 3"]}'
+            '"suitability_verdict":"1-2 concise sentences on whether this exact quantity suits their current glucose and if they should split servings", '
+            '"steps":["step 1","step 2","step 3","step 4"]}'
         )
-        ok, g_raw, _ = synthesize_plain_text(prompt, api_key=settings.gemini_api_key or "", model=settings.gemini_model)
+        ok, g_raw, _ = synthesize_plain_text(prompt, api_key=settings.gemini_api_key or "", model=settings.gemini_model, temperature=0.3)
         if ok and g_raw:
             try:
                 cleaned = re.sub(r"^```(?:json)?|```$", "", g_raw.strip(), flags=re.MULTILINE).strip()
@@ -966,7 +1167,7 @@ def create_recipe_from_ingredients(
                 if parsed.get("suitability_verdict"):
                     verdict = str(parsed["suitability_verdict"])
                 if isinstance(parsed.get("steps"), list) and parsed["steps"]:
-                    steps = [re.sub(r"^\d+[\.\)]\s*", "", str(s).strip()) for s in parsed["steps"] if str(s).strip()][:4]
+                    steps = [re.sub(r"^\d+[\.\)]\s*", "", str(s).strip()) for s in parsed["steps"] if str(s).strip()][:5]
             except Exception:
                 pass
 

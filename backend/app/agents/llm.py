@@ -19,7 +19,7 @@ DETERMINISTIC_FALLBACK_MODEL = "deterministic_template_v1"
 def _is_gemini_key_usable(raw_key: str | None) -> bool:
     if not raw_key:
         return False
-    cleaned = raw_key.strip()
+    cleaned = raw_key.strip().strip('"').strip("'").strip()
     if not cleaned or cleaned.startswith("replace_with_") or cleaned in {"changeme", "none", "null"}:
         return False
     return True
@@ -265,32 +265,49 @@ def synthesize_narrative(
         return draft, "deterministic_fallback", DETERMINISTIC_FALLBACK_MODEL, f"gemini_error:{exc.__class__.__name__}"
 
 
-def synthesize_plain_text(prompt: str, *, api_key: str, model: str) -> tuple[bool, str, str | None]:
-    """Lightweight text synthesis helper using configured google-genai SDK with model fallback."""
-    if not _is_gemini_key_usable(api_key):
+def _clean_gemini_key(raw_key: str | None) -> str:
+    if not raw_key:
+        return ""
+    return raw_key.strip().strip('"').strip("'").strip()
+
+
+def synthesize_plain_text(
+    prompt: str,
+    *,
+    api_key: str,
+    model: str,
+    temperature: float = 0.3,
+) -> tuple[bool, str, str | None]:
+    """Lightweight text synthesis helper using configured google-genai SDK with model & API-version fallback."""
+    cleaned_key = _clean_gemini_key(api_key)
+    if not _is_gemini_key_usable(cleaned_key):
         return False, "", "gemini_key_missing"
     from google import genai
     from google.genai import types
 
     candidates: list[str] = []
-    for m in (model, "gemini-3.5-flash-lite", "gemini-2.5-flash"):
+    for m in (model, "gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"):
         if m and m not in candidates:
             candidates.append(m)
 
-    client = genai.Client(api_key=api_key.strip(), http_options=types.HttpOptions(api_version="v1"))
     last_err = "unknown_error"
-    for cand in candidates:
-        try:
-            resp = client.models.generate_content(
-                model=cand,
-                contents=prompt,
-                config=types.GenerateContentConfig(temperature=0.2),
-            )
-            txt = (resp.text or "").strip()
-            if txt:
-                return True, txt, None
-            last_err = "empty_response"
-        except Exception as exc:
-            last_err = f"{exc.__class__.__name__}: {str(exc)[:140]}"
-            logger.warning("Gemini model %s failed (%s)", cand, last_err)
+    for api_ver in ("v1", "v1beta"):
+        client = genai.Client(api_key=cleaned_key, http_options=types.HttpOptions(api_version=api_ver))
+        for cand in candidates:
+            try:
+                resp = client.models.generate_content(
+                    model=cand,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(temperature=temperature),
+                )
+                txt = (resp.text or "").strip()
+                if txt:
+                    return True, txt, None
+                last_err = "empty_response"
+            except Exception as exc:
+                err_str = f"{exc.__class__.__name__}: {str(exc)[:180]}"
+                last_err = err_str
+                logger.warning("Gemini (%s/%s) failed: %s", api_ver, cand, err_str)
+                if "API_KEY_INVALID" in str(exc) or "API key not valid" in str(exc):
+                    return False, "", err_str
     return False, "", last_err

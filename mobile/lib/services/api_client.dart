@@ -77,6 +77,8 @@ class GlyApiClient {
       res = await _client
           .patch(uri, headers: _headers(), body: jsonEncode(body ?? {}))
           .timeout(const Duration(seconds: 30));
+    } else if (method == 'DELETE') {
+      res = await _client.delete(uri, headers: _headers()).timeout(const Duration(seconds: 30));
     } else {
       throw Exception('Unsupported method $method');
     }
@@ -167,6 +169,14 @@ class GlyApiClient {
     }) as Map<String, dynamic>;
   }
 
+  Future<void> deleteChatSession(String pid, String sid) async {
+    await _request('DELETE', '/api/v1/patients/$pid/chat/sessions/$sid');
+  }
+
+  Future<void> clearChatSession(String pid, String sid) async {
+    await _request('DELETE', '/api/v1/patients/$pid/chat/sessions/$sid/messages');
+  }
+
   Future<Map<String, dynamic>> getVoiceWalkthrough(String pid, String domain, String topic, {String? lastAnswer}) async {
     return await _request('POST', '/api/v1/patients/$pid/voice/walkthrough', body: {
       'domain': domain,
@@ -247,6 +257,15 @@ class GlyApiClient {
   // Wellbeing, Ramadan & Doctor Visit Report
   Future<Map<String, dynamic>> getWellbeingSummary(String pid) async {
     return await _request('GET', '/api/v1/patients/$pid/wellbeing/summary') as Map<String, dynamic>;
+  }
+
+  Future<List<Map<String, dynamic>>> getWellbeingChatHistory(String pid) async {
+    final list = await _request('GET', '/api/v1/patients/$pid/wellbeing/chat/history') as List<dynamic>;
+    return list.cast<Map<String, dynamic>>();
+  }
+
+  Future<void> clearWellbeingChatHistory(String pid) async {
+    await _request('DELETE', '/api/v1/patients/$pid/wellbeing/chat/history');
   }
 
   Future<Map<String, dynamic>> talkToKindred(String pid, String message) async {

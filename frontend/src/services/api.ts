@@ -143,6 +143,8 @@ export const apiClient = {
       method: "POST",
       body: JSON.stringify({ content, mode }),
     }),
+  deleteChatSession: (pid: string, sid: string) =>
+    fetchJson<void>(`/api/v1/patients/${pid}/chat/sessions/${sid}`, { method: "DELETE" }),
 
   listMemory: (pid: string) => fetchJson<MemoryFact[]>(`/api/v1/patients/${pid}/memory`),
   deleteMemory: (pid: string, memId: string) =>
@@ -227,6 +229,12 @@ export const apiClient = {
       { method: "POST", body: JSON.stringify(body) }
     ),
 
+  getWellbeingChatHistory: (pid: string) =>
+    fetchJson<{ id: string; role: "user" | "kindred"; text: string; created_at: string }[]>(
+      `/api/v1/patients/${pid}/wellbeing/chat/history`
+    ),
+  clearWellbeingChatHistory: (pid: string) =>
+    fetchJson<void>(`/api/v1/patients/${pid}/wellbeing/chat/history`, { method: "DELETE" }),
   talkToKindred: (pid: string, message: string, mode: "auto" | "gemini" | "deterministic_fallback" = "auto") =>
     fetchJson<{ reply: string; execution_mode: string; saved_to_memory: boolean; flagged_for_doctor: boolean }>(
       `/api/v1/patients/${pid}/wellbeing/chat`,

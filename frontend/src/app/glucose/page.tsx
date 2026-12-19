@@ -30,24 +30,32 @@ export default function GlucosePage() {
   const [readings, setReadings] = useState<GlucoseReadingsResponse | null>(null);
   const [pattern, setPattern] = useState<DailyPatternResponse | null>(null);
   const [summary, setSummary] = useState<GlucoseSummary | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
 
   useEffect(() => {
     if (!activePatientId) return;
     let cancelled = false;
+    setLoadError(null);
     Promise.all([
       apiClient.getGlucoseReadings(activePatientId, days),
       apiClient.getDailyPattern(activePatientId, Math.max(days, 7)),
       apiClient.getAnalyticsSummary(activePatientId),
-    ]).then(([rd, pt, sm]) => {
-      if (cancelled) return;
-      setReadings(rd);
-      setPattern(pt);
-      setSummary(sm);
-    });
+    ])
+      .then(([rd, pt, sm]) => {
+        if (cancelled) return;
+        setReadings(rd);
+        setPattern(pt);
+        setSummary(sm);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setLoadError(err instanceof Error ? err.message : "Could not reach server right now.");
+      });
     return () => {
       cancelled = true;
     };
-  }, [activePatientId, days]);
+  }, [activePatientId, days, reloadTick]);
 
   const series = (readings?.readings ?? []).map((r) => ({
     label: new Date(r.recorded_at).toLocaleString([], {
@@ -106,6 +114,18 @@ export default function GlucosePage() {
       </div>
 
       {/* Main Curve Card */}
+      {loadError && (
+        <div className="gc-card p-4 border-[#FF4D4D]/40 flex items-center justify-between gap-3 text-sm">
+          <span className="text-[#C8553D]">Could not load glucose data: {loadError}</span>
+          <button
+            type="button"
+            onClick={() => setReloadTick((t) => t + 1)}
+            className="rounded-xl bg-[#FF4D4D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#e84141]"
+          >
+            Retry
+          </button>
+        </div>
+      )}
       <section className="gc-card p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="font-display text-lg font-semibold">Sensor Curve</h2>

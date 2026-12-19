@@ -322,8 +322,72 @@ class _WellbeingPage extends StatefulWidget {
 
 class _WellbeingPageState extends State<_WellbeingPage> {
   final _ctrl = TextEditingController();
-  final List<Map<String, dynamic>> _chat = [];
+  final _scrollCtrl = ScrollController();
+  List<Map<String, dynamic>> _chat = [];
+  bool _loading = true;
   bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadHistory();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadHistory() async {
+    if (mounted) setState(() => _loading = true);
+    try {
+      final hist = await widget.api.getWellbeingChatHistory(widget.patientId);
+      if (mounted) setState(() => _chat = hist);
+      _scrollToBottom();
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  void _scrollToBottom() {
+    Future.delayed(const Duration(milliseconds: 120), () {
+      if (_scrollCtrl.hasClients) {
+        _scrollCtrl.animateTo(
+          _scrollCtrl.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  Future<void> _confirmClearChat() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Clear Kindred Chat?'),
+        content: const Text('This clears your saved Kindred messages. Your wellbeing notes stay saved for your doctor report.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: GlyTheme.coral),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Clear'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await widget.api.clearWellbeingChatHistory(widget.patientId);
+      if (mounted) {
+        setState(() => _chat = []);
+        showGlyToast(context, 'Kindred chat cleared.', isSuccess: true);
+      }
+    }
+  }
 
   Future<void> _send() async {
     final txt = _ctrl.text.trim();
@@ -333,15 +397,20 @@ class _WellbeingPageState extends State<_WellbeingPage> {
       _chat.add({'role': 'user', 'text': txt});
       _busy = true;
     });
+    _scrollToBottom();
     try {
       final res = await widget.api.talkToKindred(widget.patientId, txt);
-      setState(() {
-        _chat.add({
-          'role': 'kindred',
-          'text': (res['reply'] ?? '').toString(),
-          'verification': res['verification'],
+      if (mounted) {
+        setState(() {
+          _chat.add({
+            'role': 'kindred',
+            'text': (res['reply'] ?? '').toString(),
+          });
         });
-      });
+        _scrollToBottom();
+      }
+    } catch (e) {
+      if (mounted) showGlyToast(context, 'Could not reach Kindred: $e', isError: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -350,32 +419,67 @@ class _WellbeingPageState extends State<_WellbeingPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Wellbeing (Kindred)')),
+      appBar: AppBar(
+        title: const Text('Wellbeing (Kindred)'),
+        actions: [
+          if (_chat.isNotEmpty)
+            IconButton(
+              icon: const Icon(Icons.delete_outline, color: GlyTheme.coral),
+              tooltip: 'Clear chat history',
+              onPressed: _busy ? null : _confirmClearChat,
+            ),
+        ],
+      ),
       body: Column(
         children: [
+          if (_loading) const LinearProgressIndicator(color: GlyTheme.coral),
           Expanded(
-            child: ListView.builder(
-              padding: const EdgeInsets.all(14),
-              itemCount: _chat.length,
-              itemBuilder: (_, idx) {
-                final item = _chat[idx];
-                final isUser = item['role'] == 'user';
-                return Column(
-                  crossAxisAlignment: isUser ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: isUser ? GlyTheme.coral : Theme.of(context).cardTheme.color,
-                        borderRadius: BorderRadius.circular(14),
+            child: _chat.isEmpty && !_loading
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.favorite_outline, size: 42, color: GlyTheme.coral),
+                          const SizedBox(height: 10),
+                          const Text('Talk with Kindred', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                          const SizedBox(height: 6),
+                          Text(
+                            'Share whatever is on your mind — stress, sleep, anxiety, or how your day feels. Your chat stays saved until you choose to clear it.',
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
                       ),
-                      child: Text(item['text'].toString(), style: TextStyle(color: isUser ? Colors.white : null)),
                     ),
-                  ],
-                );
-              },
-            ),
+                  )
+                : ListView.builder(
+                    controller: _scrollCtrl,
+                    padding: const EdgeInsets.all(14),
+                    itemCount: _chat.length,
+                    itemBuilder: (_, idx) {
+                      final item = _chat[idx];
+                      final isUser = item['role'] == 'user';
+                      return Align(
+                        alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
+                        child: Container(
+                          constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.85),
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.all(13),
+                          decoration: BoxDecoration(
+                            color: isUser ? GlyTheme.coral : Theme.of(context).cardTheme.color,
+                            borderRadius: BorderRadius.circular(15),
+                            border: isUser ? null : Border.all(color: Theme.of(context).dividerColor),
+                          ),
+                          child: Text(
+                            item['text'].toString(),
+                            style: TextStyle(color: isUser ? Colors.white : null, fontSize: 14, height: 1.4),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
           ),
           if (_busy) const LinearProgressIndicator(color: GlyTheme.coral),
           SafeArea(

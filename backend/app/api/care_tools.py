@@ -968,6 +968,143 @@ def add_patient_medicine(
     return {"status": "added", "id": str(med.id)}
 
 
+KINDRED_SESSION_TITLE = "__kindred_chat__"
+
+
+def _get_or_create_kindred_session(db: Session, patient):
+    from app.models import ChatSession
+
+    sess = db.scalar(
+        select(ChatSession)
+        .where(ChatSession.patient_id == patient.id, ChatSession.title == KINDRED_SESSION_TITLE)
+        .order_by(ChatSession.created_at.asc())
+    )
+    if sess is None:
+        now = datetime.now(timezone.utc)
+        sess = ChatSession(
+            id=uuid.uuid4(),
+            patient_id=patient.id,
+            cohort_type=patient.cohort_type,
+            title=KINDRED_SESSION_TITLE,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(sess)
+        db.flush()
+    return sess
+
+
+@router.get("/wellbeing/chat/history")
+def get_kindred_chat_history(
+    patient_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[dict]:
+    from app.models import ChatMessage, ChatSession
+
+    patient = require_patient_access(patient_id, current_user, db, write=False)
+    sess = db.scalar(
+        select(ChatSession)
+        .where(ChatSession.patient_id == patient.id, ChatSession.title == KINDRED_SESSION_TITLE)
+        .order_by(ChatSession.created_at.asc())
+    )
+    if sess is None:
+        return []
+    msgs = list(
+        db.scalars(
+            select(ChatMessage)
+            .where(ChatMessage.session_id == sess.id)
+            .order_by(ChatMessage.created_at.asc())
+        ).all()
+    )
+    return [
+        {
+            "id": str(m.id),
+            "role": "user" if m.role == "patient" else "kindred",
+            "text": m.content,
+            "created_at": m.created_at.isoformat(),
+        }
+        for m in msgs
+    ]
+
+
+@router.delete("/wellbeing/chat/history", status_code=status.HTTP_204_NO_CONTENT)
+def clear_kindred_chat_history(
+    patient_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> None:
+    from app.models import ChatMessage, ChatSession
+
+    patient = require_patient_access(patient_id, current_user, db, write=False)
+    sess = db.scalar(
+        select(ChatSession)
+        .where(ChatSession.patient_id == patient.id, ChatSession.title == KINDRED_SESSION_TITLE)
+        .order_by(ChatSession.created_at.asc())
+    )
+    if sess is None:
+        return
+    msgs = list(db.scalars(select(ChatMessage).where(ChatMessage.session_id == sess.id)).all())
+    for m in msgs:
+        db.delete(m)
+    db.commit()
+
+
+def _kindred_topic_fallback(text: str, prev_count: int) -> str:
+    low = text.lower().strip()
+    if any(w in low for w in ("hi", "hello", "hey", "salam", "assalam", "need to talk", "can we talk", "are you there")) and len(low) < 45:
+        return (
+            "I'm right here with you, and I'm listening. Take your time — you don't have to organize your thoughts perfectly. "
+            "What's on your mind right now?"
+        )
+    if any(w in low for w in ("anxious", "anxiety", "panic", "worried", "worry", "scared", "nervous", "overthinking", "exam", "exams", "stress", "stressed")):
+        return (
+            "It sounds like your mind is carrying a lot of pressure right now, and feeling anxious or wound up in that spot makes complete sense. "
+            "Try dropping your shoulders and doing one slow exhale longer than your inhale (in for 4, out for 6) just to give your body a small pause. "
+            "What specific part of this feels most overwhelming at the moment?"
+        )
+    if any(w in low for w in ("sad", "cry", "crying", "depress", "hopeless", "down", "hurt", "heartbreak", "empty", "miserable")):
+        return (
+            "I'm really sorry you're hurting right now. You don't have to pretend to be okay or rush past how heavy this feels. "
+            "If you feel up to sharing, did something happen today that brought this on, or has it been building up quietly for a while?"
+        )
+    if any(w in low for w in ("sleep", "insomnia", "tired", "exhaust", "fatigue", "drained", "burnout", "burned out", "burnt out")):
+        return (
+            "Being deeply tired or running on poor sleep makes everything else feel ten times harder to carry. "
+            "You deserve real rest, not just pushing through on empty. "
+            "Have you been having trouble falling asleep, waking up in the night, or just feeling mentally drained even when you do rest?"
+        )
+    if any(w in low for w in ("lonely", "alone", "nobody", "no one", "family", "parents", "friend", "friends", "fight", "argued")):
+        return (
+            "Feeling unsupported or disconnected from the people around you can hurt deeply. "
+            "I'm glad you came here instead of holding it all inside. "
+            "Do you want to vent about what happened, or would it help to talk through how you'd like to handle it?"
+        )
+    if any(w in low for w in ("angry", "mad", "frustrated", "annoyed", "irritated", "fed up", "sick of")):
+        return (
+            "That frustration makes total sense — it's exhausting when things keep piling up or not going the way they should. "
+            "You have every right to vent about it here without being judged. "
+            "What triggered it most today?"
+        )
+    if any(w in low for w in ("dizzy", "pain", "headache", "tingl", "numb", "blur", "sick", "nausea", "fever")):
+        return (
+            "Thank you for letting me know about how your body is feeling — physical symptoms can be scary and draining on top of everything else. "
+            "I've saved this note for your doctor visit report; please sit somewhere comfortable, sip water, and reach out to your doctor if symptoms worsen. "
+            "When did you first start noticing this?"
+        )
+    if prev_count >= 2:
+        return (
+            f"Thank you for sharing more about that — it makes sense why \"{text[:70]}\" is weighing on you. "
+            "Take it one small step at a time rather than trying to solve everything tonight. "
+            "What would feel like even a tiny relief for you over the next hour?"
+        )
+    return (
+        "Thank you for opening up and trusting me with how you're feeling. "
+        "Whatever you're carrying right now matters, and you don't have to brush it off. "
+        "Tell me a little more about what's been going on — I'm here to listen."
+    )
+
+
 @router.post("/wellbeing/chat")
 def talk_to_kindred(
     patient_id: uuid.UUID,
@@ -975,17 +1112,33 @@ def talk_to_kindred(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> dict:
-    """Empathetic Kindred LLM companion for physical & mental diabetes wellbeing, saving insights to memory."""
+    """Empathetic Kindred LLM companion for physical & mental wellbeing, persisting full chat history & memory."""
     from app.agents.llm import _is_gemini_key_usable, synthesize_plain_text
     from app.core.config import get_settings
-    from app.models import PatientMemory
+    from app.models import ChatMessage, PatientMemory
 
     patient = require_patient_access(patient_id, current_user, db, write=False)
     readings, _, _, _, wellbeing = _load_core(db, patient.id)
     latest_g = readings[-1].glucose_mg_dl if readings else None
     text = payload.message.strip()
 
-    # Save feeling into WellbeingRecord & PatientMemory so doctor report & CADIE remember it
+    # Load persistent Kindred session & recent conversation turns
+    k_sess = _get_or_create_kindred_session(db, patient)
+    prev_msgs = list(
+        db.scalars(
+            select(ChatMessage)
+            .where(ChatMessage.session_id == k_sess.id)
+            .order_by(ChatMessage.created_at.desc())
+            .limit(8)
+        ).all()
+    )
+    prev_msgs.reverse()
+    convo_block = (
+        "\n".join(f"{'User' if m.role == 'patient' else 'Kindred'}: {m.content[:260]}" for m in prev_msgs)
+        or "none yet (start of conversation)"
+    )
+
+    # Save feeling into WellbeingRecord, PatientMemory, and Kindred ChatMessage
     now_utc = datetime.now(timezone.utc)
     is_unwell = any(w in text.lower() for w in ("tingl", "numb", "blur", "dizzy", "sick", "pain", "exhaust", "vomit", "fever"))
     db.add(
@@ -1009,7 +1162,18 @@ def talk_to_kindred(
             confidence="high",
         )
     )
-    db.commit()
+    u_msg = ChatMessage(
+        id=uuid.uuid4(),
+        session_id=k_sess.id,
+        role="patient",
+        content=text,
+        intents=["wellbeing"],
+        cards=[],
+        safety_passed=None,
+        created_at=now_utc,
+    )
+    db.add(u_msg)
+    db.flush()
 
     from app.rag.reliability import verify_rag_recommendation
     from app.rag.retriever import retrieve_hybrid
@@ -1023,33 +1187,47 @@ def talk_to_kindred(
         include_patient_records=True,
         refresh_patient=False,
     )
-    rag_block = "\n".join(f"[{c.citation_id}] ({c.source_title}): {c.snippet}" for c in rag_chunks)
 
     settings = get_settings()
     reply = ""
     mode = "deterministic_fallback"
     if payload.mode != "deterministic_fallback" and _is_gemini_key_usable(settings.gemini_api_key):
         prompt = (
-            "You are Kindred, a warm, deeply empathetic mental health & emotional wellbeing companion.\n"
-            "IMPORTANT: Listen first to what the person is actually feeling or going through (anxiety, stress, sadness, family pressure, loneliness, burnout, sleep trouble, etc.). "
-            "Do NOT keep repeating 'diabetes' or lecturing about blood sugar unless they specifically bring up diabetes or a physical symptom.\n"
-            f"Background context (only mention gently if directly relevant): latest glucose {round(latest_g) if latest_g else 'unknown'} mg/dL.\n"
-            f"Person says: {text}\n"
-            "Respond in 3-4 genuine, caring, human sentences: validate their exact emotion, offer 1 gentle grounding/coping idea for what they shared, "
-            "and ask 1 warm open follow-up question so they feel truly heard."
+            f"You are Kindred, a warm, deeply empathetic mental health & emotional wellbeing companion talking with {patient.display_name}.\n"
+            "IMPORTANT:\n"
+            "- Listen first to what they ACTUALLY just said and continue the conversation naturally from the history below.\n"
+            "- Do NOT repeat the same canned line or keep bringing up 'diabetes' or lecturing about blood sugar unless they specifically mention diabetes or a physical symptom.\n"
+            f"- Background context (only mention gently if directly relevant): latest glucose {round(latest_g) if latest_g else 'unknown'} mg/dL.\n\n"
+            f"Conversation so far:\n{convo_block}\n\n"
+            f"User just said: {text}\n\n"
+            "Respond naturally in 3-4 genuine, caring, human sentences: directly address what they just said, validate their exact feeling, offer 1 gentle supportive thought or coping step tailored to their situation, and ask 1 warm follow-up question."
         )
-        ok, g_txt, _ = synthesize_plain_text(prompt, api_key=settings.gemini_api_key or "", model=settings.gemini_model)
+        ok, g_txt, _ = synthesize_plain_text(
+            prompt,
+            api_key=settings.gemini_api_key or "",
+            model=settings.gemini_model,
+            temperature=0.5,
+        )
         if ok and g_txt:
             reply = g_txt
             mode = "gemini"
 
     if not reply:
-        reply = (
-            "I hear you, and thank you for opening up about how you're feeling. "
-            "Whatever is weighing on you right now is completely valid — you don't have to carry it alone. "
-            "Taking a slow breath and stepping away from pressure for a few minutes can help. "
-            "What has been the heaviest part of your day so far?"
-        )
+        reply = _kindred_topic_fallback(text, len(prev_msgs))
+
+    k_msg = ChatMessage(
+        id=uuid.uuid4(),
+        session_id=k_sess.id,
+        role="cadie",
+        content=reply,
+        intents=["wellbeing"],
+        cards=[],
+        safety_passed=True,
+        created_at=datetime.now(timezone.utc),
+    )
+    db.add(k_msg)
+    k_sess.updated_at = k_msg.created_at
+    db.commit()
 
     verification = verify_rag_recommendation(
         domain="wellbeing",

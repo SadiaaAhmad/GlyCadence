@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { HeartHandshake, MessageCircleHeart, Send, ShieldAlert } from "lucide-react";
+import { HeartHandshake, MessageCircleHeart, Send, ShieldAlert, Trash2 } from "lucide-react";
 import { BackToMoreButton } from "@/components/ui/BackToMoreButton";
 import { usePatientContext } from "@/components/providers/PatientProvider";
 import { apiClient } from "@/services/api";
@@ -29,9 +29,24 @@ export default function WellbeingPage() {
 
   const load = useCallback(async () => {
     if (!activePatientId) return;
-    const res = await apiClient.getWellbeingSummary(activePatientId);
-    setData(res);
+    try {
+      const [res, hist] = await Promise.all([
+        apiClient.getWellbeingSummary(activePatientId),
+        apiClient.getWellbeingChatHistory(activePatientId),
+      ]);
+      setData(res);
+      setChatHistory(hist.map((m) => ({ role: m.role, text: m.text })));
+    } catch {
+      // ignore transient errors
+    }
   }, [activePatientId]);
+
+  async function clearKindredChat() {
+    if (!activePatientId) return;
+    if (typeof window !== "undefined" && !window.confirm("Clear your saved Kindred chat history?")) return;
+    await apiClient.clearWellbeingChatHistory(activePatientId);
+    setChatHistory([]);
+  }
 
   useEffect(() => {
     void load();
@@ -90,9 +105,20 @@ export default function WellbeingPage() {
 
       {/* Live Talk to Kindred Chat */}
       <section className="gc-card p-5 space-y-3 border-[#FF4D4D]/35">
-        <div className="flex items-center gap-2 font-display text-base font-semibold">
-          <MessageCircleHeart className="h-5 w-5 text-[#FF4D4D]" />
-          Talk to Kindred (Mental &amp; Physical Wellbeing Companion)
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 font-display text-base font-semibold">
+            <MessageCircleHeart className="h-5 w-5 text-[#FF4D4D]" />
+            Talk to Kindred (Mental &amp; Physical Wellbeing Companion)
+          </div>
+          {chatHistory.length > 0 && (
+            <button
+              type="button"
+              onClick={() => void clearKindredChat()}
+              className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-[#C8553D] hover:bg-[#FF4D4D]/10"
+            >
+              <Trash2 className="h-3.5 w-3.5" /> Clear chat
+            </button>
+          )}
         </div>
         <p className="text-xs text-[var(--text-muted)]">
           Share how you&apos;re feeling physically or emotionally (e.g., diabetes burnout, stress, foot tingling, blurry vision, poor sleep). Kindred saves notes to your personal history and Doctor Visit Report.

@@ -89,7 +89,7 @@ def list_chat_sessions(
     sessions = list(
         db.scalars(
             select(ChatSession)
-            .where(ChatSession.patient_id == patient.id)
+            .where(ChatSession.patient_id == patient.id, ChatSession.title != "__kindred_chat__")
             .order_by(ChatSession.updated_at.desc())
         ).all()
     )
@@ -170,6 +170,42 @@ def get_chat_messages(
         ).all()
     )
     return [_msg_out(m) for m in msgs]
+
+
+@router.delete("/chat/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_chat_session(
+    patient_id: uuid.UUID,
+    session_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> None:
+    patient = require_patient_access(patient_id, current_user, db, write=False)
+    sess = db.scalar(select(ChatSession).where(ChatSession.id == session_id, ChatSession.patient_id == patient.id))
+    if sess is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Chat session not found")
+    msgs = list(db.scalars(select(ChatMessage).where(ChatMessage.session_id == sess.id)).all())
+    for m in msgs:
+        db.delete(m)
+    db.delete(sess)
+    db.commit()
+
+
+@router.delete("/chat/sessions/{session_id}/messages", status_code=status.HTTP_204_NO_CONTENT)
+def clear_chat_session_messages(
+    patient_id: uuid.UUID,
+    session_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> None:
+    patient = require_patient_access(patient_id, current_user, db, write=False)
+    sess = db.scalar(select(ChatSession).where(ChatSession.id == session_id, ChatSession.patient_id == patient.id))
+    if sess is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Chat session not found")
+    msgs = list(db.scalars(select(ChatMessage).where(ChatMessage.session_id == sess.id)).all())
+    for m in msgs:
+        db.delete(m)
+    sess.updated_at = datetime.now(timezone.utc)
+    db.commit()
 
 
 @router.post("/chat/sessions/{session_id}/messages", response_model=ChatTurnResponse)
