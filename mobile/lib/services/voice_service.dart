@@ -19,8 +19,28 @@ class VoiceService {
     }
     try {
       await _tts.setLanguage('en-US');
-      await _tts.setSpeechRate(0.48);
-      await _tts.setPitch(1.0);
+      await _tts.setSpeechRate(0.46);
+      await _tts.setPitch(1.05);
+      // Prefer a natural Google neural English voice on Android when available
+      final voices = await _tts.getVoices;
+      if (voices is List) {
+        final preferred = voices.cast<dynamic>().firstWhere(
+          (v) {
+            if (v is! Map) return false;
+            final name = (v['name'] ?? '').toString().toLowerCase();
+            final loc = (v['locale'] ?? '').toString().toLowerCase();
+            return (loc.startsWith('en-us') || loc.startsWith('en-gb')) &&
+                (name.contains('network') || name.contains('sfg') || name.contains('tpf') || name.contains('gba'));
+          },
+          orElse: () => null,
+        );
+        if (preferred is Map && preferred['name'] != null && preferred['locale'] != null) {
+          await _tts.setVoice({
+            'name': preferred['name'].toString(),
+            'locale': preferred['locale'].toString(),
+          });
+        }
+      }
       _tts.setStartHandler(() => isSpeaking = true);
       _tts.setCompletionHandler(() => isSpeaking = false);
       _tts.setCancelHandler(() => isSpeaking = false);

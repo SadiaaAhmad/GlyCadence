@@ -199,6 +199,11 @@ def get_today_overview(
             greeting_line = f"Latest sugar is {latest_v} mg/dL (in target{f' · {tir_v}% TIR' if tir_v is not None else ''}) — keep it steady!"
     else:
         greeting_line = "Log your Morning, Mid-Day, or Night sugar to personalize your day."
+    meal_win_label = (
+        f"{cur_win} · Low-GL pick (sugar {latest_v})"
+        if (latest_v is not None and latest_v >= 180)
+        else (f"{cur_win} · Steady carb+protein (sugar {latest_v})" if (latest_v is not None and latest_v < 80) else cur_win)
+    )
     out_ov = {
         "patient_id": str(patient.id),
         "display_name": patient.display_name,
@@ -209,7 +214,7 @@ def get_today_overview(
             {
                 "slot": f"Next {cur_slot.title()}",
                 "title": slot_meal["name"] if slot_meal else f"Balanced {cur_slot}",
-                "window": cur_win,
+                "window": meal_win_label,
                 "recipe_id": slot_meal["recipe_id"] if slot_meal else None,
             },
             {
@@ -294,9 +299,9 @@ def get_medicines_summary(
         patient=patient,
         query=med_query,
         categories=["medications", "glycemic_targets"],
-        top_k=4,
+        top_k=3,
         include_patient_records=True,
-        refresh_patient=True,
+        refresh_patient=False,
     )
 
     def _explain_from_rag(drug_class: str | None, med_name: str) -> str:
@@ -661,7 +666,24 @@ def get_visit_report(
         for w in sorted(wellbeing, key=lambda x: x.logged_at, reverse=True)[:5]
     ]
 
-    personal_summary = [f["rendered_text"] for f in rhy.get("findings", [])[:4]]
+    vals_recent = [float(r.glucose_mg_dl) for r in readings[-30:]]
+    personal_summary: list[str] = []
+    if vals_recent:
+        latest_r = round(vals_recent[-1])
+        avg_r = round(sum(vals_recent) / len(vals_recent))
+        tir_r = round(100.0 * sum(1 for v in vals_recent if 70 <= v <= 180) / len(vals_recent))
+        highs_r = sum(1 for v in vals_recent if v >= 180)
+        lows_r = sum(1 for v in vals_recent if v < 70)
+        personal_summary.append(
+            f"Latest reading: {latest_r} mg/dL · Recent average: {avg_r} mg/dL ({tir_r}% in 70–180 target range)."
+        )
+        personal_summary.append(
+            f"Across your last {len(vals_recent)} readings: {highs_r} high (>=180 mg/dL) and {lows_r} low (<70 mg/dL)."
+        )
+    if meals:
+        personal_summary.append(f"Recent logged meals: {', '.join(m.description for m in meals[:3])}.")
+    if meds:
+        personal_summary.append(f"Active medicines: {', '.join(m.medication_name for m in meds[:4])}.")
     if wellbeing_notes:
         latest_wb = wellbeing_notes[0]
         wb_parts = []

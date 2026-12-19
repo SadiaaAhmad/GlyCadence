@@ -260,6 +260,9 @@ class _TodayScreenState extends State<TodayScreen> {
       final v = (recentPts[i]['glucose_mg_dl'] as num?)?.toDouble();
       if (v != null) spots.add(FlSpot(i.toDouble(), v));
     }
+    final peakVal = spots.fold<double>(220.0, (m, s) => s.y > m ? s.y : m);
+    final chartMaxY = (((peakVal / 50).ceil() * 50) + 50).toDouble().clamp(250.0, 600.0);
+    final yInterval = chartMaxY > 350 ? 100.0 : 50.0;
 
     final latest = recentPts.isNotEmpty
         ? recentPts.last['glucose_mg_dl']
@@ -444,11 +447,12 @@ class _TodayScreenState extends State<TodayScreen> {
                         : LineChart(
                             LineChartData(
                               minY: 50,
-                              maxY: 260,
-                              gridData: const FlGridData(
+                              maxY: chartMaxY,
+                              clipData: const FlClipData.all(),
+                              gridData: FlGridData(
                                 show: true,
                                 drawVerticalLine: false,
-                                horizontalInterval: 50,
+                                horizontalInterval: yInterval,
                               ),
                               titlesData: FlTitlesData(
                                 topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
@@ -457,10 +461,10 @@ class _TodayScreenState extends State<TodayScreen> {
                                 leftTitles: AxisTitles(
                                   sideTitles: SideTitles(
                                     showTitles: true,
-                                    reservedSize: 38,
-                                    interval: 50,
+                                    reservedSize: 40,
+                                    interval: yInterval,
                                     getTitlesWidget: (val, meta) {
-                                      if (val % 50 != 0) return const SizedBox.shrink();
+                                      if (val % yInterval != 0) return const SizedBox.shrink();
                                       return Padding(
                                         padding: const EdgeInsets.only(right: 6),
                                         child: Text(

@@ -564,6 +564,7 @@ class _VisitReportPage extends StatelessWidget {
     final summary = (r['personal_summary'] as List<dynamic>? ?? []).cast<String>();
     final meds = (r['medications'] as List<dynamic>? ?? []).cast<String>();
     final qs = (r['questions'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+    final wbNotes = (r['wellbeing_notes'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
     final ex = (r['exercise_summary'] as Map<String, dynamic>?) ?? {};
 
     doc.addPage(
@@ -574,7 +575,7 @@ class _VisitReportPage extends StatelessWidget {
           pw.SizedBox(height: 4),
           pw.Text('Patient: $name'),
           pw.Divider(),
-          pw.Text('Glucose & Wellbeing Summary', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
+          pw.Text('Glucose & Care Overview', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
           pw.SizedBox(height: 6),
           ...summary.map((s) => pw.Bullet(text: s)),
           if (ex.isNotEmpty) ...[
@@ -584,6 +585,16 @@ class _VisitReportPage extends StatelessWidget {
               style: pw.TextStyle(fontWeight: pw.FontWeight.bold),
             ),
           ],
+          pw.SizedBox(height: 12),
+          pw.Text('Mental & Physical Health (Kindred)', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
+          pw.SizedBox(height: 6),
+          if (wbNotes.isEmpty)
+            pw.Text('No recent wellbeing notes logged.')
+          else
+            ...wbNotes.map((w) => pw.Bullet(
+                  text:
+                      '${(w['recorded_at'] ?? '').toString().split('T').first}: ${w['notes'] ?? ''} (Stress ${w['stress_level'] ?? '-'}/5, Fatigue ${w['fatigue_level'] ?? '-'}/5, Sleep ${w['sleep_hours'] ?? '-'}h)',
+                )),
           if (meds.isNotEmpty) ...[
             pw.SizedBox(height: 12),
             pw.Text('Active Medicines', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
@@ -610,6 +621,7 @@ class _VisitReportPage extends StatelessWidget {
         final r = snap.data;
         final summary = (r?['personal_summary'] as List<dynamic>? ?? []).cast<String>();
         final qs = (r?['questions'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+        final wbNotes = (r?['wellbeing_notes'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
         final ex = (r?['exercise_summary'] as Map<String, dynamic>?) ?? {};
         return Scaffold(
           appBar: AppBar(
@@ -657,6 +669,34 @@ class _VisitReportPage extends StatelessWidget {
                                   style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
                                 ),
                               ],
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('Mental & Physical Health (Kindred)',
+                                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                              const SizedBox(height: 8),
+                              if (wbNotes.isEmpty)
+                                Text('Share how you feel in Wellbeing to include it here.',
+                                    style: Theme.of(context).textTheme.bodySmall)
+                              else
+                                ...wbNotes.take(4).map((w) {
+                                  final dt = (w['recorded_at'] ?? '').toString().split('T').first;
+                                  final note = (w['notes'] ?? '').toString();
+                                  final meta =
+                                      'Stress ${w['stress_level'] ?? '-'}/5 · Fatigue ${w['fatigue_level'] ?? '-'}/5 · Sleep ${w['sleep_hours'] ?? '-'}h';
+                                  return Padding(
+                                    padding: const EdgeInsets.only(bottom: 8),
+                                    child: Text('• $dt: ${note.isNotEmpty ? note : meta}', style: const TextStyle(fontSize: 13)),
+                                  );
+                                }),
                             ],
                           ),
                         ),
