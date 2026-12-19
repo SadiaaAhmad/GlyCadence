@@ -29,6 +29,21 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     logger.info("Starting %s v%s (%s)", settings.app_name, settings.app_version, settings.app_env)
+    try:
+        from sqlalchemy.orm import Session
+        import app.models  # noqa: F401
+        from app.core.database import Base, get_engine
+        from app.rag.vector_store import ensure_clinical_rag_index
+        from app.services.food_catalog import ensure_food_and_recipe_catalog
+
+        engine = get_engine()
+        if engine is not None:
+            Base.metadata.create_all(bind=engine)
+            with Session(bind=engine) as db:
+                ensure_food_and_recipe_catalog(db)
+                ensure_clinical_rag_index(db)
+    except Exception as exc:
+        logger.warning("Startup DB bootstrap skipped: %s", exc)
     yield
     logger.info("Shutting down %s", settings.app_name)
 
