@@ -115,7 +115,7 @@ class CareHubScreen extends StatelessWidget {
                 onChanged: (_) => onToggleTheme(),
               ),
               const Divider(height: 1),
-              _RomanUrduToggleTile(api: api, patientId: patientId),
+              _RomanUrduToggleTile(api: api, voice: voice, patientId: patientId),
               const Divider(height: 1),
               ListTile(
                 dense: true,
@@ -173,8 +173,9 @@ class CareHubScreen extends StatelessWidget {
 
 class _RomanUrduToggleTile extends StatefulWidget {
   final GlyApiClient api;
+  final VoiceService voice;
   final String patientId;
-  const _RomanUrduToggleTile({required this.api, required this.patientId});
+  const _RomanUrduToggleTile({required this.api, required this.voice, required this.patientId});
 
   @override
   State<_RomanUrduToggleTile> createState() => _RomanUrduToggleTileState();
@@ -199,8 +200,10 @@ class _RomanUrduToggleTileState extends State<_RomanUrduToggleTile> {
   Future<void> _load() async {
     try {
       final prefs = await widget.api.getPreferences(widget.patientId);
+      final isRu = (prefs['language'] ?? 'en').toString() == 'roman_urdu';
+      await widget.voice.setRomanUrdu(isRu);
       if (mounted) {
-        setState(() => _romanUrdu = (prefs['language'] ?? 'en').toString() == 'roman_urdu');
+        setState(() => _romanUrdu = isRu);
       }
     } catch (_) {}
   }
@@ -212,10 +215,11 @@ class _RomanUrduToggleTileState extends State<_RomanUrduToggleTile> {
     });
     try {
       await widget.api.updatePreferences(widget.patientId, {'language': v ? 'roman_urdu' : 'en'});
+      await widget.voice.setRomanUrdu(v);
       if (mounted) {
         showGlyToast(
           context,
-          v ? 'Cadie & Kindred will now talk in Roman Urdu!' : 'Switched AI replies back to English.',
+          v ? 'Roman Urdu ON — clear Urdu voice & replies enabled!' : 'Switched back to smooth English voice & replies.',
           isSuccess: true,
         );
       }

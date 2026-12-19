@@ -297,12 +297,18 @@ def run_cadie_turn(
     )
     med_events = list(
         db.scalars(
-            select(MedicationEvent).where(MedicationEvent.patient_id == patient.id).order_by(MedicationEvent.event_time.desc())
+            select(MedicationEvent)
+            .where(MedicationEvent.patient_id == patient.id)
+            .order_by(MedicationEvent.event_time.desc())
+            .limit(25)
         ).all()
     )
     wellbeing = list(
         db.scalars(
-            select(WellbeingRecord).where(WellbeingRecord.patient_id == patient.id).order_by(WellbeingRecord.logged_at.desc())
+            select(WellbeingRecord)
+            .where(WellbeingRecord.patient_id == patient.id)
+            .order_by(WellbeingRecord.logged_at.desc())
+            .limit(15)
         ).all()
     )
     active_memories = list(
@@ -352,10 +358,11 @@ def run_cadie_turn(
 
         plate_res = run_plate_agent(db, patient, readings, meals, meds)
         specialist_results.append(plate_res)
-        try:
-            unified_plan = compute_personalized_meal_plan(db, patient)
-        except Exception:
-            unified_plan = None
+        if "meal_advice" in intents or "meal_detail" in intents:
+            try:
+                unified_plan = compute_personalized_meal_plan(db, patient)
+            except Exception:
+                unified_plan = None
 
         if unified_plan and unified_plan.get("slots"):
             plan_slots = unified_plan["slots"]
@@ -520,7 +527,7 @@ def run_cadie_turn(
         categories=rag_cats,
         top_k=4,
         include_patient_records=True,
-        refresh_patient=True,
+        refresh_patient=bool(memories_added),
     )
     trace.append(
         {
@@ -663,6 +670,7 @@ def run_cadie_turn(
                 api_key=settings.gemini_api_key or "",
                 model=settings.gemini_model,
                 temperature=0.3,
+                max_output_tokens=260,
             )
             if ok and text.strip():
                 draft_text = text.strip()
@@ -865,6 +873,7 @@ def run_cadie_turn(
                 api_key=settings.gemini_api_key or "",
                 model=settings.gemini_model,
                 temperature=0.2,
+                max_output_tokens=240,
             )
             if ok_r and rep_txt.strip():
                 ver_rep = verify_chat_reply(

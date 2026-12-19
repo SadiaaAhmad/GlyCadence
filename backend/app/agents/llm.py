@@ -275,18 +275,35 @@ def _clean_gemini_key(raw_key: str | None) -> str:
     return m.group(1) if m else stripped
 
 
+_GENAI_CLIENTS: dict[tuple[str, str], Any] = {}
+_LAST_WORKING_ROUTE: tuple[str, str] | None = None
+
+
+def _get_genai_client(cleaned_key: str, api_ver: str) -> Any:
+    cache_k = (cleaned_key, api_ver)
+    cli = _GENAI_CLIENTS.get(cache_k)
+    if cli is None:
+        from google import genai
+        from google.genai import types
+
+        cli = genai.Client(api_key=cleaned_key, http_options=types.HttpOptions(api_version=api_ver))
+        _GENAI_CLIENTS[cache_k] = cli
+    return cli
+
+
 def synthesize_plain_text(
     prompt: str,
     *,
     api_key: str,
     model: str,
     temperature: float = 0.3,
+    max_output_tokens: int | None = None,
 ) -> tuple[bool, str, str | None]:
-    """Lightweight text synthesis helper using configured google-genai SDK with model & API-version fallback."""
+    """Fast pooled text synthesis helper using google-genai SDK with sticky working model/API-version."""
+    global _LAST_WORKING_ROUTE
     cleaned_key = _clean_gemini_key(api_key)
     if not _is_gemini_key_usable(cleaned_key):
         return False, "", "gemini_key_missing"
-    from google import genai
     from google.genai import types
 
     candidates: list[str] = []
@@ -294,24 +311,38 @@ def synthesize_plain_text(
         if m and m not in candidates:
             candidates.append(m)
 
-    last_err = "unknown_error"
+    routes: list[tuple[str, str]] = []
+    if _LAST_WORKING_ROUTE is not None:
+        routes.append(_LAST_WORKING_ROUTE)
     for api_ver in ("v1", "v1beta"):
-        client = genai.Client(api_key=cleaned_key, http_options=types.HttpOptions(api_version=api_ver))
         for cand in candidates:
-            try:
-                resp = client.models.generate_content(
-                    model=cand,
-                    contents=prompt,
-                    config=types.GenerateContentConfig(temperature=temperature),
-                )
-                txt = (resp.text or "").strip()
-                if txt:
-                    return True, txt, None
-                last_err = "empty_response"
-            except Exception as exc:
-                err_str = f"{exc.__class__.__name__}: {str(exc)[:180]}"
-                last_err = err_str
-                logger.warning("Gemini (%s/%s) failed: %s", api_ver, cand, err_str)
-                if "API_KEY_INVALID" in str(exc) or "API key not valid" in str(exc):
-                    return False, "", err_str
+            pair = (api_ver, cand)
+            if pair not in routes:
+                routes.append(pair)
+
+    cfg_kwargs: dict[str, Any] = {"temperature": temperature}
+    if max_output_tokens is not None:
+        cfg_kwargs["max_output_tokens"] = max_output_tokens
+    gen_cfg = types.GenerateContentConfig(**cfg_kwargs)
+
+    last_err = "unknown_error"
+    for api_ver, cand in routes:
+        try:
+            client = _get_genai_client(cleaned_key, api_ver)
+            resp = client.models.generate_content(
+                model=cand,
+                contents=prompt,
+                config=gen_cfg,
+            )
+            txt = (resp.text or "").strip()
+            if txt:
+                _LAST_WORKING_ROUTE = (api_ver, cand)
+                return True, txt, None
+            last_err = "empty_response"
+        except Exception as exc:
+            err_str = f"{exc.__class__.__name__}: {str(exc)[:180]}"
+            last_err = err_str
+            logger.warning("Gemini (%s/%s) failed: %s", api_ver, cand, err_str)
+            if "API_KEY_INVALID" in str(exc) or "API key not valid" in str(exc):
+                return False, "", err_str
     return False, "", last_err

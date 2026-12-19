@@ -48,9 +48,7 @@ def ensure_global_knowledge_indexed(db: Session, *, force: bool = False) -> int:
     global _GLOBAL_INDEXED
     ensure_rag_table(db)
     if _GLOBAL_INDEXED and not force:
-        existing_count = db.scalars(select(RagChunk.id).where(RagChunk.scope == "global").limit(1)).first()
-        if existing_count is not None:
-            return 0
+        return 0
 
     inserted = 0
     now_utc = datetime.now(timezone.utc)

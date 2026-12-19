@@ -1217,8 +1217,13 @@ def talk_to_kindred(
     from app.models import ChatMessage, PatientMemory
 
     patient = require_patient_access(patient_id, current_user, db, write=False)
-    readings, _, _, _, wellbeing = _load_core(db, patient.id)
-    latest_g = readings[-1].glucose_mg_dl if readings else None
+    latest_rec = db.scalar(
+        select(GlucoseReading)
+        .where(GlucoseReading.patient_id == patient.id)
+        .order_by(GlucoseReading.recorded_at.desc())
+        .limit(1)
+    )
+    latest_g = latest_rec.glucose_mg_dl if latest_rec else None
     text = payload.message.strip()
 
     # Load persistent Kindred session & recent conversation turns
@@ -1310,6 +1315,7 @@ def talk_to_kindred(
             api_key=settings.gemini_api_key or "",
             model=settings.gemini_model,
             temperature=0.5,
+            max_output_tokens=220,
         )
         if ok and g_txt:
             reply = g_txt
