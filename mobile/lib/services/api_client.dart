@@ -7,13 +7,21 @@ class GlyApiClient {
   static const _baseUrlKey = 'gc_api_base_url';
   static const _patientIdKey = 'gc_active_patient_id';
 
-  String baseUrl = 'http://127.0.0.1:8010';
+  static const _defaultBaseUrl = 'https://glycadence-production.up.railway.app';
+
+  String baseUrl = _defaultBaseUrl;
   String? token;
   String? activePatientId;
 
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
-    baseUrl = prefs.getString(_baseUrlKey) ?? 'http://127.0.0.1:8010';
+    final saved = prefs.getString(_baseUrlKey);
+    if (saved == null || saved.isEmpty || saved.contains('127.0.0.1') || saved.contains('10.1.160.126')) {
+      baseUrl = _defaultBaseUrl;
+      await prefs.setString(_baseUrlKey, baseUrl);
+    } else {
+      baseUrl = saved;
+    }
     token = prefs.getString(_tokenKey);
     activePatientId = prefs.getString(_patientIdKey);
   }

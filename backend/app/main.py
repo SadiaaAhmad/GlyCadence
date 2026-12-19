@@ -33,7 +33,7 @@ async def lifespan(_: FastAPI):
         from sqlalchemy.orm import Session
         import app.models  # noqa: F401
         from app.core.database import Base, get_engine
-        from app.rag.vector_store import ensure_clinical_rag_index
+        from app.rag.vector_store import ensure_global_knowledge_indexed
         from app.services.food_catalog import ensure_food_and_recipe_catalog
 
         engine = get_engine()
@@ -41,7 +41,7 @@ async def lifespan(_: FastAPI):
             Base.metadata.create_all(bind=engine)
             with Session(bind=engine) as db:
                 ensure_food_and_recipe_catalog(db)
-                ensure_clinical_rag_index(db)
+                ensure_global_knowledge_indexed(db)
     except Exception as exc:
         logger.warning("Startup DB bootstrap skipped: %s", exc)
     yield
