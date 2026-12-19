@@ -273,11 +273,11 @@ def synthesize_plain_text(prompt: str, *, api_key: str, model: str) -> tuple[boo
     from google.genai import types
 
     candidates: list[str] = []
-    for m in (model, "gemini-2.5-flash", "gemini-2.0-flash"):
+    for m in (model, "gemini-3.5-flash-lite", "gemini-2.5-flash"):
         if m and m not in candidates:
             candidates.append(m)
 
-    client = genai.Client(api_key=api_key.strip())
+    client = genai.Client(api_key=api_key.strip(), http_options=types.HttpOptions(api_version="v1"))
     last_err = "unknown_error"
     for cand in candidates:
         try:
