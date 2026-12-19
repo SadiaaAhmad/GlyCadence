@@ -80,19 +80,38 @@ class PreferencesUpdateRequest(BaseModel):
 
 def _load_core(db: Session, patient_id: uuid.UUID):
     readings = list(
-        db.scalars(select(GlucoseReading).where(GlucoseReading.patient_id == patient_id).order_by(GlucoseReading.recorded_at.asc())).all()
+        reversed(
+            db.scalars(
+                select(GlucoseReading)
+                .where(GlucoseReading.patient_id == patient_id)
+                .order_by(GlucoseReading.recorded_at.desc())
+                .limit(200)
+            ).all()
+        )
     )
     meals = list(
-        db.scalars(select(Meal).where(Meal.patient_id == patient_id).order_by(Meal.logged_at.desc())).all()
+        db.scalars(
+            select(Meal).where(Meal.patient_id == patient_id).order_by(Meal.logged_at.desc()).limit(25)
+        ).all()
     )
     meds = list(
         db.scalars(select(Medication).where(Medication.patient_id == patient_id, Medication.is_active.is_(True))).all()
     )
     med_events = list(
-        db.scalars(select(MedicationEvent).where(MedicationEvent.patient_id == patient_id).order_by(MedicationEvent.event_time.desc())).all()
+        db.scalars(
+            select(MedicationEvent)
+            .where(MedicationEvent.patient_id == patient_id)
+            .order_by(MedicationEvent.event_time.desc())
+            .limit(40)
+        ).all()
     )
     wellbeing = list(
-        db.scalars(select(WellbeingRecord).where(WellbeingRecord.patient_id == patient_id).order_by(WellbeingRecord.logged_at.desc())).all()
+        db.scalars(
+            select(WellbeingRecord)
+            .where(WellbeingRecord.patient_id == patient_id)
+            .order_by(WellbeingRecord.logged_at.desc())
+            .limit(20)
+        ).all()
     )
     return readings, meals, meds, med_events, wellbeing
 
@@ -207,6 +226,10 @@ def get_today_overview(
     return out_ov
 
 
+_MEDS_CACHE: dict[tuple, tuple[float, dict]] = {}
+_EXERCISE_CACHE: dict[tuple, tuple[float, dict]] = {}
+
+
 @router.get("/medicines/summary")
 def get_medicines_summary(
     patient_id: uuid.UUID,
@@ -216,15 +239,32 @@ def get_medicines_summary(
     patient = require_patient_access(patient_id, current_user, db, write=False)
     meds = list(db.scalars(select(Medication).where(Medication.patient_id == patient.id, Medication.is_active.is_(True))).all())
     events = list(db.scalars(select(MedicationEvent).where(MedicationEvent.patient_id == patient.id).order_by(MedicationEvent.event_time.desc()).limit(30)).all())
+    readings_all = list(
+        reversed(
+            db.scalars(
+                select(GlucoseReading)
+                .where(GlucoseReading.patient_id == patient.id)
+                .order_by(GlucoseReading.recorded_at.desc())
+                .limit(200)
+            ).all()
+        )
+    )
+    meds_key = (
+        str(patient.id),
+        str(readings_all[-1].id) if readings_all else "none",
+        len(meds),
+        str(events[0].id) if events else "none",
+    )
+    cached_m = _MEDS_CACHE.get(meds_key)
+    if cached_m and (_time.monotonic() - cached_m[0]) < 300.0:
+        return cached_m[1]
+
     stocks = {
         s.medication_id: s
         for s in db.scalars(select(MedicationStock).where(MedicationStock.medication_id.in_([m.id for m in meds]))).all()
     } if meds else {}
 
     dose_res = run_dose_diary_agent(db, patient, meds, events)
-    readings_all = list(
-        db.scalars(select(GlucoseReading).where(GlucoseReading.patient_id == patient.id).order_by(GlucoseReading.recorded_at.asc())).all()
-    )
     rhy_res = run_rhythm_agent(db, patient, readings_all)
     glucose_links = [f["rendered_text"] for f in rhy_res.get("findings", []) if f.get("kind") in ("low_risk", "low_risk_reassurance", "today_snapshot")]
     from app.models import ClinicalRecord
@@ -359,7 +399,7 @@ def get_medicines_summary(
         egfr=egfr,
     )
 
-    return {
+    out_meds = {
         "patient_id": str(patient.id),
         "medications": med_items,
         "recent_events": [
@@ -378,6 +418,8 @@ def get_medicines_summary(
         "safety_disclaimer": safety_disclaimer,
         "verification": verification,
     }
+    _MEDS_CACHE[meds_key] = (_time.monotonic(), out_meds)
+    return out_meds
 
 
 @router.post("/medicines/log")
@@ -704,6 +746,11 @@ def get_exercise_plan(
 
     patient = require_patient_access(patient_id, current_user, db, write=False)
     readings, _, meds, _, _ = _load_core(db, patient.id)
+    ex_key = (str(patient.id), str(readings[-1].id) if readings else "none", len(meds))
+    cached_ex = _EXERCISE_CACHE.get(ex_key)
+    if cached_ex and (_time.monotonic() - cached_ex[0]) < 300.0:
+        return cached_ex[1]
+
     mover = run_mover_agent(db, patient, readings, meds)
     latest_v = readings[-1].glucose_mg_dl if readings else None
     rag_chunks = retrieve_hybrid(
@@ -723,7 +770,9 @@ def get_exercise_plan(
         diabetes_type=patient.diabetes_type,
         latest_glucose_mg_dl=latest_v,
     )
-    return {"patient_id": str(patient.id), "mover": mover, "verification": verification}
+    out_ex = {"patient_id": str(patient.id), "mover": mover, "verification": verification}
+    _EXERCISE_CACHE[ex_key] = (_time.monotonic(), out_ex)
+    return out_ex
 
 
 @router.post("/exercise/log")

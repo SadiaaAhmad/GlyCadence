@@ -269,14 +269,21 @@ def run_cadie_turn(
     intents = classify_intents(user_text)
     memories_added = extract_and_store_memories(db, patient, user_text, patient_message.id)
 
-    # 3. Context Builder (load 14-day window + memory + recent chat summaries)
+    # 3. Context Builder (load recent window + memory + recent chat summaries)
     readings = list(
-        db.scalars(
-            select(GlucoseReading).where(GlucoseReading.patient_id == patient.id).order_by(GlucoseReading.recorded_at.asc())
-        ).all()
+        reversed(
+            db.scalars(
+                select(GlucoseReading)
+                .where(GlucoseReading.patient_id == patient.id)
+                .order_by(GlucoseReading.recorded_at.desc())
+                .limit(250)
+            ).all()
+        )
     )
     meals = list(
-        db.scalars(select(Meal).where(Meal.patient_id == patient.id).order_by(Meal.logged_at.desc())).all()
+        db.scalars(
+            select(Meal).where(Meal.patient_id == patient.id).order_by(Meal.logged_at.desc()).limit(25)
+        ).all()
     )
     meds = list(
         db.scalars(select(Medication).where(Medication.patient_id == patient.id, Medication.is_active.is_(True))).all()
@@ -489,20 +496,34 @@ def run_cadie_turn(
                 f"[{c.citation_id}] ({c.source_title}, {c.organization}, {c.source_date}): {c.snippet}"
                 for c in retrieved_chunks
             )
+            recent_meals_str = ", ".join(f"{m.meal_type}: {m.description}" for m in meals[:5]) or "none logged"
+            meds_str = ", ".join(f"{m.medication_name} {m.recorded_dose or ''}".strip() for m in meds) or "none recorded"
+            wb_str = (
+                "; ".join(
+                    f"stress {w.stress_score}/5, fatigue {w.fatigue_score}/5, sleep {w.sleep_hours}h, note: {w.mood_notes or ''}"
+                    for w in wellbeing[:3]
+                )
+                or "none logged"
+            )
+            latest_g_str = f"{round(readings[-1].glucose_mg_dl)} mg/dL" if readings else "no readings yet"
             prompt = (
-                f"You are Cadie, a warm, empathetic diabetes companion for a patient with {patient.diabetes_type}.\n"
+                f"You are Cadie, a warm, empathetic personal diabetes companion for {patient.display_name} ({patient.diabetes_type}).\n"
                 f"Patient question: {user_text}\n"
-                f"Dietary restrictions/allergies: {', '.join(patient.dietary_restrictions or []) or 'none'}\n"
-                f"Active remembered facts: {mem_block}\n"
+                f"Patient Full Live Record:\n"
+                f"- Latest glucose: {latest_g_str} (total recent readings: {len(readings)})\n"
+                f"- Recent logged meals: {recent_meals_str}\n"
+                f"- Active medicines: {meds_str}\n"
+                f"- Recent mental & physical wellbeing: {wb_str}\n"
+                f"- Dietary restrictions/allergies: {', '.join(patient.dietary_restrictions or []) or 'none'}\n"
+                f"- Remembered facts: {mem_block}\n"
                 "Retrieved Authoritative & Personal Context (RAG):\n"
                 f"{rag_block}\n"
-                "Verified numeric findings (you MUST ONLY cite numbers present in these findings):\n"
+                "Verified numeric findings:\n"
                 + "\n".join(f"- {line}" for line in finding_lines)
                 + "\nRules:\n"
-                "1. Answer the patient's SPECIFIC question directly in 3-5 warm plain-English sentences grounded strictly in the retrieved context and verified findings.\n"
-                "2. If specific information is missing from the patient's records, explicitly say so rather than guessing.\n"
-                "3. Never diagnose, never tell the patient to change or stop a dose, never use causal words like 'caused' or 'will spike', and never label foods good/bad.\n"
-                "4. Keep every number identical to the verified findings above."
+                "1. Answer the patient's SPECIFIC question directly in 3-5 warm, clear plain-English sentences using their actual glucose, meals, medicines, and wellbeing record above.\n"
+                "2. Do NOT repeat generic low-sugar (70 mg/dL) warnings unless they specifically asked about low sugar or their latest reading is low.\n"
+                "3. Never diagnose, never tell the patient to change or stop a dose, and never label foods good/bad."
             )
             ok, text, _ = synthesize_plain_text(
                 prompt,
@@ -516,7 +537,7 @@ def run_cadie_turn(
         if not draft_text:
             # Rich, question-aware deterministic synthesis using exact sub-agent sentences
             prioritized: list[str] = []
-            if "low_now" in intents or any(f["kind"] == "low_risk" for f in rhythm_res.get("findings", [])):
+            if "low_now" in intents:
                 for f in rhythm_res.get("findings", []):
                     if f["kind"] in ("low_risk", "low_risk_reassurance"):
                         prioritized.append(f["rendered_text"])
@@ -528,6 +549,14 @@ def run_cadie_turn(
                 prioritized.extend(f["rendered_text"] for f in plate_res.get("findings", []))
             if "feeling_unwell" in intents:
                 prioritized.extend(f["rendered_text"] for f in kindred_res.get("findings", []))
+            if not prioritized:
+                for f in rhythm_res.get("findings", []):
+                    if f["kind"] in ("today_snapshot", "daily_rhythm", "high_watcher", "steadiness"):
+                        prioritized.append(f["rendered_text"])
+                if meals:
+                    prioritized.append(f"Recent logged meals: {', '.join(m.description for m in meals[:3])}.")
+                if wellbeing and wellbeing[0].mood_notes:
+                    prioritized.append(f"Latest wellbeing note: {wellbeing[0].mood_notes[:120]}.")
             if not prioritized:
                 prioritized.extend(f["rendered_text"] for f in rhythm_res.get("findings", [])[:3])
             if not prioritized:

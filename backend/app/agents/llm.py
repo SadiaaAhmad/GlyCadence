@@ -266,23 +266,31 @@ def synthesize_narrative(
 
 
 def synthesize_plain_text(prompt: str, *, api_key: str, model: str) -> tuple[bool, str, str | None]:
-    """Lightweight text synthesis helper using configured google-genai SDK."""
+    """Lightweight text synthesis helper using configured google-genai SDK with model fallback."""
     if not _is_gemini_key_usable(api_key):
         return False, "", "gemini_key_missing"
-    try:
-        from google import genai
-        from google.genai import types
+    from google import genai
+    from google.genai import types
 
-        client = genai.Client(api_key=api_key)
-        resp = client.models.generate_content(
-            model=model,
-            contents=prompt,
-            config=types.GenerateContentConfig(temperature=0.2),
-        )
-        txt = (resp.text or "").strip()
-        if not txt:
-            return False, "", "empty_response"
-        return True, txt, None
-    except Exception as exc:
-        logger.warning("Gemini plain synthesis fallback: %s", exc.__class__.__name__)
-        return False, "", exc.__class__.__name__
+    candidates: list[str] = []
+    for m in (model, "gemini-2.5-flash", "gemini-2.0-flash"):
+        if m and m not in candidates:
+            candidates.append(m)
+
+    client = genai.Client(api_key=api_key.strip())
+    last_err = "unknown_error"
+    for cand in candidates:
+        try:
+            resp = client.models.generate_content(
+                model=cand,
+                contents=prompt,
+                config=types.GenerateContentConfig(temperature=0.2),
+            )
+            txt = (resp.text or "").strip()
+            if txt:
+                return True, txt, None
+            last_err = "empty_response"
+        except Exception as exc:
+            last_err = f"{exc.__class__.__name__}: {str(exc)[:140]}"
+            logger.warning("Gemini model %s failed (%s)", cand, last_err)
+    return False, "", last_err
