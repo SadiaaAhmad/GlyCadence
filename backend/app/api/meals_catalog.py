@@ -349,9 +349,9 @@ def compute_personalized_meal_plan(db: Session, patient) -> dict:
     liked_foods = [x.lower() for x in learned.get("liked_foods", [])]
     disliked_foods = [x.lower() for x in learned.get("disliked_foods", [])]
 
-    # Evaluate patient's meals & glucose track to personalize slots and recipe ranking
-    meals = list(db.scalars(select(Meal).where(Meal.patient_id == patient.id).order_by(Meal.logged_at.desc())).all())
-    readings = list(db.scalars(select(GlucoseReading).where(GlucoseReading.patient_id == patient.id).order_by(GlucoseReading.recorded_at.asc())).all())
+    # Evaluate patient's recent meals & glucose track to personalize slots and recipe ranking
+    meals = list(db.scalars(select(Meal).where(Meal.patient_id == patient.id).order_by(Meal.logged_at.desc()).limit(25)).all())
+    readings = list(reversed(db.scalars(select(GlucoseReading).where(GlucoseReading.patient_id == patient.id).order_by(GlucoseReading.recorded_at.desc()).limit(200)).all()))
     is_veg_key = bool(prefs.vegetarian) if prefs else False
     restr_key = tuple(sorted(str(x).lower() for x in (patient.dietary_restrictions or [])))
     cache_key = (
@@ -471,17 +471,17 @@ def compute_personalized_meal_plan(db: Session, patient) -> dict:
             f"Recently logged meals (avoid repeating these): {recent_logged[:5] or 'none'}.\n"
             f"Learned food likes (favor these styles): {liked_foods or 'none'}.\n"
             f"Learned food dislikes (NEVER include these): {disliked_foods or 'none'}.\n"
-            "Generate 3 diverse, authentic Pakistani home-cooked diabetic-friendly meals for EACH slot (breakfast, lunch, snack, dinner). "
+            "Generate 2 diverse, authentic Pakistani home-cooked diabetic-friendly meals for EACH slot (breakfast, lunch, snack, dinner). "
             + ("STRICT: Vegetarian ONLY — zero chicken, beef, mutton, fish, tikka, seekh, or meat. " if is_veg else "")
             + ("STRICT: Gluten-free ONLY — NEVER include roti, paratha, naan, chapati, wheat, atta, or bread (not even almond flour roti). " if any("gluten" in r.lower() for r in restrictions) else "")
             + "If a slot's glucose is HIGH (>=165), make carbs_g <= 25 and sugar_g <= 4 with high protein & fibre. "
             "If LOW (<80), include 30-40g slow complex carbs + protein to prevent dips. "
             "If MODERATE, balance 25-35g carbs + protein + healthy fat.\n"
-            "Return STRICT JSON ONLY (no markdown fences) with keys 'breakfast', 'lunch', 'snack', 'dinner', each a list of 3 objects:\n"
+            "Keep JSON concise! Return STRICT JSON ONLY (no markdown fences) with keys 'breakfast', 'lunch', 'snack', 'dinner', each a list of 2 objects:\n"
             '{"name":"...", "image_key":"omelette_roti|daal_roti|chana_chaat|chicken_tikka|biryani|karahi_roti", '
             '"carbs_g":22, "sugar_g":3, "fibre_g":7, "protein_g":18, "fat_g":9, "kcal":290, "estimated_gl":8, '
-            '"fit_note":"1 concise line explaining why carbs/protein/fat suit their glucose", '
-            '"guidance_note":"1 short portion tip", '
+            '"fit_note":"short 1-line glucose fit note", '
+            '"guidance_note":"short portion tip", '
             '"ingredients":[{"name":"...", "grams":100}], "steps":["step 1","step 2","step 3"]}'
         )
         ok, raw_json, _ = synthesize_plain_text(prompt, api_key=settings.gemini_api_key or "", model=settings.gemini_model)
@@ -578,25 +578,33 @@ def compute_personalized_meal_plan(db: Session, patient) -> dict:
 
     slots_out: list[MealPlanSlotOut] = []
     for slot_name, win, reason in slot_specs:
+        slot_recipes = [
+            _serialize_recipe(r, ings_by_recipe)
+            for r in recipes
+            if r.slot == slot_name and recipe_allowed_for_patient(r, restrictions, is_veg=is_veg)
+        ]
+        slot_recipes.sort(key=lambda r: _score_recipe_for_slot(r, slot_name))
+        st = _slot_state(slot_glucose[slot_name])
+        for ro in slot_recipes[:3]:
+            n = ro.nutrition
+            if st == "high":
+                ro.fit_note = f"Low GL ({n.estimated_gl}) · {n.protein_g}g protein, {n.fat_g}g fat — gentle on elevated sugar."
+            elif st == "low":
+                ro.fit_note = f"{n.protein_g}g protein + {n.carbs_g}g slow carbs — helps prevent sugar dips."
+            else:
+                ro.fit_note = f"Balanced {n.carbs_g}g carbs · {n.protein_g}g protein · {n.fat_g}g fat ({n.gl_band} GL)."
+
         if slot_name in ai_slots:
-            chosen = ai_slots[slot_name]
+            chosen = list(ai_slots[slot_name])
+            seen_names = {c.name.lower() for c in chosen}
+            for fallback_r in slot_recipes:
+                if len(chosen) >= 3:
+                    break
+                if fallback_r.name.lower() not in seen_names:
+                    chosen.append(fallback_r)
+                    seen_names.add(fallback_r.name.lower())
         else:
-            slot_recipes = [
-                _serialize_recipe(r, ings_by_recipe)
-                for r in recipes
-                if r.slot == slot_name and recipe_allowed_for_patient(r, restrictions, is_veg=is_veg)
-            ]
-            slot_recipes.sort(key=lambda r: _score_recipe_for_slot(r, slot_name))
             chosen = slot_recipes[:3]
-            st = _slot_state(slot_glucose[slot_name])
-            for ro in chosen:
-                n = ro.nutrition
-                if st == "high":
-                    ro.fit_note = f"Low GL ({n.estimated_gl}) · {n.protein_g}g protein, {n.fat_g}g fat — gentle on elevated sugar."
-                elif st == "low":
-                    ro.fit_note = f"{n.protein_g}g protein + {n.carbs_g}g slow carbs — helps prevent sugar dips."
-                else:
-                    ro.fit_note = f"Balanced {n.carbs_g}g carbs · {n.protein_g}g protein · {n.fat_g}g fat ({n.gl_band} GL)."
         slots_out.append(
             MealPlanSlotOut(
                 slot=slot_name,
@@ -613,7 +621,7 @@ def compute_personalized_meal_plan(db: Session, patient) -> dict:
         categories=["nutrition", "glycemic_targets"],
         top_k=4,
         include_patient_records=True,
-        refresh_patient=True,
+        refresh_patient=False,
     )
     plan_text = " ".join(r.name for sl in slots_out for r in sl.recommended_recipes[:2])
     verification = verify_rag_recommendation(
