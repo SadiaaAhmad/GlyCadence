@@ -453,52 +453,40 @@ def get_patient_meal_plan(
         "karahi_roti": "/images/meals/karahi_roti.jpg",
     }
 
-    _MEAL_PLAN_INFLIGHT: set[tuple] = getattr(get_patient_meal_plan, "_inflight", set())
-    setattr(get_patient_meal_plan, "_inflight", _MEAL_PLAN_INFLIGHT)
-
     ai_slots: dict[str, list[RecipeOut]] = {}
     settings = get_settings()
-    if _is_gemini_key_usable(settings.gemini_api_key) and cache_key not in _MEAL_PLAN_INFLIGHT:
-        _MEAL_PLAN_INFLIGHT.add(cache_key)
-        _p_type = patient.diabetes_type
-        _slot_g_snap = dict(slot_glucose)
-        _recent_snap = list(recent_logged[:5])
-        _g_analysis_snap = glucose_analysis
-        _pid_str = str(patient.id)
-        _slot_specs_snap = list(slot_specs)
+    if _is_gemini_key_usable(settings.gemini_api_key):
+        import json as _json
+        import re as _re
 
-        def _bg_refresh_ai_meals() -> None:
-            import json as _json
-            import re as _re
+        prompt = (
+            "You are a Pakistani clinical nutritionist creating a personalized daily diabetic meal plan.\n"
+            f"Patient: {patient.diabetes_type}, vegetarian={is_veg}, restrictions={restrictions or 'none'}.\n"
+            f"Latest overall glucose: {round(latest_val) if latest_val else 'unknown'} mg/dL, avg: {round(avg_val) if avg_val else 'unknown'} mg/dL.\n"
+            f"Slot glucose levels: breakfast={slot_glucose['breakfast']} ({_slot_state(slot_glucose['breakfast'])}), "
+            f"lunch={slot_glucose['lunch']} ({_slot_state(slot_glucose['lunch'])}), "
+            f"snack={slot_glucose['snack']} ({_slot_state(slot_glucose['snack'])}), "
+            f"dinner={slot_glucose['dinner']} ({_slot_state(slot_glucose['dinner'])}).\n"
+            f"Recently logged meals (avoid repeating these): {recent_logged[:5] or 'none'}.\n"
+            "Generate 3 diverse, authentic Pakistani home-cooked diabetic-friendly meals for EACH slot (breakfast, lunch, snack, dinner). "
+            + ("STRICT: Vegetarian ONLY — zero chicken, beef, mutton, fish, tikka, seekh, or meat. " if is_veg else "")
+            + ("STRICT: Gluten-free ONLY — NEVER include roti, paratha, naan, chapati, wheat, atta, or bread (not even almond flour roti). " if any("gluten" in r.lower() for r in restrictions) else "")
+            + "If a slot's glucose is HIGH (>=165), make carbs_g <= 25 and sugar_g <= 4 with high protein & fibre. "
+            "If LOW (<80), include 30-40g slow complex carbs + protein to prevent dips. "
+            "If MODERATE, balance 25-35g carbs + protein + healthy fat.\n"
+            "Return STRICT JSON ONLY (no markdown fences) with keys 'breakfast', 'lunch', 'snack', 'dinner', each a list of 3 objects:\n"
+            '{"name":"...", "image_key":"omelette_roti|daal_roti|chana_chaat|chicken_tikka|biryani|karahi_roti", '
+            '"carbs_g":22, "sugar_g":3, "fibre_g":7, "protein_g":18, "fat_g":9, "kcal":290, "estimated_gl":8, '
+            '"fit_note":"1 concise line explaining why carbs/protein/fat suit their glucose", '
+            '"guidance_note":"1 short portion tip", '
+            '"ingredients":[{"name":"...", "grams":100}], "steps":["step 1","step 2","step 3"]}'
+        )
+        ok, raw_json, _ = synthesize_plain_text(prompt, api_key=settings.gemini_api_key or "", model=settings.gemini_model)
+        if ok and raw_json:
             try:
-                prompt = (
-                    "You are a Pakistani clinical nutritionist creating a personalized daily diabetic meal plan.\n"
-                    f"Patient: {_p_type}, vegetarian={is_veg}, restrictions={restrictions or 'none'}.\n"
-                    f"Slot glucose levels: breakfast={_slot_g_snap['breakfast']} ({_slot_state(_slot_g_snap['breakfast'])}), "
-                    f"lunch={_slot_g_snap['lunch']} ({_slot_state(_slot_g_snap['lunch'])}), "
-                    f"snack={_slot_g_snap['snack']} ({_slot_state(_slot_g_snap['snack'])}), "
-                    f"dinner={_slot_g_snap['dinner']} ({_slot_state(_slot_g_snap['dinner'])}).\n"
-                    f"Recently logged meals (avoid repeating these): {_recent_snap or 'none'}.\n"
-                    "Generate 3 diverse, authentic Pakistani home-cooked diabetic-friendly meals for EACH slot (breakfast, lunch, snack, dinner). "
-                    + ("STRICT: Vegetarian ONLY — zero chicken, beef, mutton, fish, tikka, seekh, or meat. " if is_veg else "")
-                    + ("STRICT: Gluten-free ONLY — NEVER include roti, paratha, naan, chapati, wheat, atta, or bread (not even almond flour roti). " if any("gluten" in r.lower() for r in restrictions) else "")
-                    + "If a slot's glucose is HIGH (>=165), make carbs_g <= 25 and sugar_g <= 4 with high protein & fibre. "
-                    "If LOW (<80), include 30-40g slow complex carbs + protein to prevent dips. "
-                    "If MODERATE, balance 25-35g carbs + protein + healthy fat.\n"
-                    "Return STRICT JSON ONLY (no markdown fences) with keys 'breakfast', 'lunch', 'snack', 'dinner', each a list of 3 objects:\n"
-                    '{"name":"...", "image_key":"omelette_roti|daal_roti|chana_chaat|chicken_tikka|biryani|karahi_roti", '
-                    '"carbs_g":22, "sugar_g":3, "fibre_g":7, "protein_g":18, "fat_g":9, "kcal":290, "estimated_gl":8, '
-                    '"fit_note":"1 concise line explaining why carbs/protein/fat suit their glucose", '
-                    '"guidance_note":"1 short portion tip", '
-                    '"ingredients":[{"name":"...", "grams":100}], "steps":["step 1","step 2","step 3"]}'
-                )
-                ok, raw_json, _ = synthesize_plain_text(prompt, api_key=settings.gemini_api_key or "", model=settings.gemini_model)
-                if not ok or not raw_json:
-                    return
                 cleaned = _re.sub(r"^```(?:json)?|```$", "", raw_json.strip(), flags=_re.MULTILINE).strip()
                 parsed = _json.loads(cleaned)
-                bg_slots_out: list[MealPlanSlotOut] = []
-                for sname, win, reason in _slot_specs_snap:
+                for sname in ("breakfast", "lunch", "snack", "dinner"):
                     items = parsed.get(sname) or []
                     built: list[RecipeOut] = []
                     for idx, it in enumerate(items[:3]):
@@ -524,7 +512,7 @@ def get_patient_meal_plan(
                                 image_url=_VALID_IMG.get(img_key, "/images/meals/daal_roti.jpg"),
                                 image_license="local",
                                 image_is_illustration=False,
-                                tags=[_slot_state(_slot_g_snap[sname]), "ai_personalized"],
+                                tags=[_slot_state(slot_glucose[sname]), "ai_personalized"],
                                 guidance_note=str(it.get("guidance_note", "")),
                                 fit_note=str(it.get("fit_note", "")),
                                 ingredients=[
@@ -550,26 +538,9 @@ def get_patient_meal_plan(
                             )
                         )
                     if built:
-                        bg_slots_out.append(MealPlanSlotOut(slot=sname, suggested_window=win, reason_chip=reason, recommended_recipes=built))
-                if len(bg_slots_out) == 4:
-                    with _MEAL_PLAN_LOCK:
-                        prev = _MEAL_PLAN_CACHE.get(cache_key)
-                        prev_ver = prev[1].get("verification") if prev else None
-                        _MEAL_PLAN_CACHE[cache_key] = (
-                            _time.monotonic(),
-                            {
-                                "patient_id": _pid_str,
-                                "glucose_analysis": _g_analysis_snap,
-                                "slots": [s.model_dump() for s in bg_slots_out],
-                                "verification": prev_ver,
-                            },
-                        )
+                        ai_slots[sname] = built
             except Exception:
-                pass
-            finally:
-                _MEAL_PLAN_INFLIGHT.discard(cache_key)
-
-        _threading.Thread(target=_bg_refresh_ai_meals, daemon=True).start()
+                ai_slots = {}
 
     def _score_recipe_for_slot(ro: RecipeOut, slot_name: str) -> float:
         st = _slot_state(slot_glucose[slot_name])

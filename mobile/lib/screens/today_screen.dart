@@ -12,6 +12,7 @@ class TodayScreen extends StatefulWidget {
   final String patientName;
   final ValueChanged<int>? onNavigateTab;
   final ValueChanged<String>? onAskCadie;
+  final VoidCallback? onDataLogged;
 
   const TodayScreen({
     super.key,
@@ -20,6 +21,7 @@ class TodayScreen extends StatefulWidget {
     required this.patientName,
     this.onNavigateTab,
     this.onAskCadie,
+    this.onDataLogged,
   });
 
   @override
@@ -116,6 +118,7 @@ class _TodayScreenState extends State<TodayScreen> {
               if (mounted) {
                 showGlyToast(context, (res['message'] ?? 'Check-in saved.').toString(), isSuccess: true);
               }
+              widget.onDataLogged?.call();
               await _load();
             } catch (e) {
               if (mounted) showGlyToast(context, 'Could not save check-in.', isError: true);
@@ -246,11 +249,11 @@ class _TodayScreenState extends State<TodayScreen> {
       return dt.year == _selectedDate.year && dt.month == _selectedDate.month && dt.day == _selectedDate.day;
     }).toList();
 
-    final recentPts = dayPoints.isNotEmpty
-        ? (dayPoints.length > 30 ? dayPoints.sublist(dayPoints.length - 30) : dayPoints)
-        : (isSelectedToday && allPoints.isNotEmpty
-            ? (allPoints.length > 30 ? allPoints.sublist(allPoints.length - 30) : allPoints)
-            : <Map<String, dynamic>>[]);
+    // When viewing Today, keep the rolling recent trend (so logging a new reading appends to previous points instead of wiping them).
+    // When tapping a past calendar date, filter strictly to that date's readings.
+    final recentPts = isSelectedToday
+        ? (allPoints.length > 30 ? allPoints.sublist(allPoints.length - 30) : allPoints)
+        : (dayPoints.length > 30 ? dayPoints.sublist(dayPoints.length - 30) : dayPoints);
 
     final spots = <FlSpot>[];
     for (var i = 0; i < recentPts.length; i++) {
@@ -258,16 +261,16 @@ class _TodayScreenState extends State<TodayScreen> {
       if (v != null) spots.add(FlSpot(i.toDouble(), v));
     }
 
-    final latest = dayPoints.isNotEmpty
-        ? dayPoints.last['glucose_mg_dl']
+    final latest = recentPts.isNotEmpty
+        ? recentPts.last['glucose_mg_dl']
         : (isSelectedToday ? (hero['latest_mg_dl'] ?? _readings?['latest_glucose_mg_dl']) : null);
-    final tir = dayPoints.isNotEmpty
-        ? ((dayPoints.where((p) {
+    final tir = recentPts.isNotEmpty
+        ? ((recentPts.where((p) {
                   final v = (p['glucose_mg_dl'] as num?)?.toDouble() ?? 0;
                   return v >= 70 && v <= 180;
                 }).length *
                 100) /
-            dayPoints.length)
+            recentPts.length)
             .round()
         : (isSelectedToday ? hero['tir_pct'] : null);
     final nextUp = ((_overview?['next_up'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
@@ -571,10 +574,15 @@ class _TodayScreenState extends State<TodayScreen> {
                         subtitle: Text((item['window'] ?? '').toString(), style: const TextStyle(fontSize: 12)),
                         trailing: const Icon(Icons.chevron_right, size: 18),
                         onTap: () {
-                          final slotKey = (item['slot'] ?? '').toString().toLowerCase();
+                          final slotRaw = (item['slot'] ?? '').toString().toLowerCase();
+                          if (slotRaw.contains('medicine') || slotRaw.contains('wellbeing')) {
+                            widget.onNavigateTab?.call(4);
+                            return;
+                          }
+                          final cleanSlot = slotRaw.replaceFirst('next ', '').trim();
                           final slots = ((_mealPlan?['slots'] as List<dynamic>?) ?? []).cast<Map<String, dynamic>>();
                           final matchedSlot = slots.cast<Map<String, dynamic>?>().firstWhere(
-                                (s) => (s?['slot'] ?? '').toString().toLowerCase() == slotKey,
+                                (s) => (s?['slot'] ?? '').toString().toLowerCase() == cleanSlot,
                                 orElse: () => null,
                               );
                           final recs = (matchedSlot?['recommended_recipes'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();

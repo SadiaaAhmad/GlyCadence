@@ -30,6 +30,7 @@ class _GlyCadenceAppState extends State<GlyCadenceApp> {
   bool _booting = true;
   bool _dark = false;
   int _tabIndex = 0;
+  int _dataVersion = 0;
   final Set<int> _visitedTabs = {0};
   String? _pendingCadiePrompt;
   String _patientName = 'Patient';
@@ -192,6 +193,7 @@ class _GlyCadenceAppState extends State<GlyCadenceApp> {
                           _visitedTabs.add(1);
                           _tabIndex = 1;
                         }),
+                        onDataLogged: () => setState(() => _dataVersion++),
                       ),
                       _visitedTabs.contains(1)
                           ? AskCadieScreen(
@@ -203,7 +205,12 @@ class _GlyCadenceAppState extends State<GlyCadenceApp> {
                             )
                           : const SizedBox.shrink(),
                       _visitedTabs.contains(2)
-                          ? MealsScreen(api: _api, voice: _voice, patientId: _api.activePatientId!)
+                          ? MealsScreen(
+                              api: _api,
+                              voice: _voice,
+                              patientId: _api.activePatientId!,
+                              dataVersion: _dataVersion,
+                            )
                           : const SizedBox.shrink(),
                       _visitedTabs.contains(3)
                           ? ExerciseScreen(api: _api, voice: _voice, patientId: _api.activePatientId!)

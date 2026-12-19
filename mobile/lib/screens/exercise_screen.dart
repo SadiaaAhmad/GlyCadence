@@ -19,6 +19,8 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
   Map<String, dynamic>? _card;
   List<Map<String, dynamic>> _routines = [];
   Map<String, dynamic>? _selected;
+  bool _loading = true;
+  String? _error;
 
   final _preSugarCtrl = TextEditingController();
   double? _preSugar;
@@ -41,6 +43,10 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
   }
 
   Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final res = await widget.api.getExercisePlan(widget.patientId);
       final cards = ((res['mover'] as Map<String, dynamic>?)?['cards'] as List<dynamic>?) ?? [];
@@ -56,7 +62,11 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
           }
         });
       }
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Could not load exercise routines.');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
   }
 
   void _selectRoutine(Map<String, dynamic> r) {
@@ -226,6 +236,19 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
         // Step 2: Personalized Routines + Live Timer
         const Text('Step 2: Pick a Session', style: TextStyle(fontWeight: FontWeight.w700)),
         const SizedBox(height: 8),
+        if (_loading && _routines.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 24),
+            child: Center(child: CircularProgressIndicator(color: GlyTheme.coral)),
+          )
+        else if (_error != null && _routines.isEmpty)
+          Card(
+            child: ListTile(
+              title: Text(_error!),
+              trailing: TextButton(onPressed: _load, child: const Text('Retry')),
+            ),
+          )
+        else
         ..._routines.map((r) {
           final isSel = _selected?['id'] == r['id'];
           final disabled = sugarHigh && r['id'] != 'stretch';

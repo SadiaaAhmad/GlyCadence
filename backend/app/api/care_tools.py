@@ -188,11 +188,17 @@ def get_today_overview(
         wb_title = "Daily mood & stress check-in"
         wb_win = f"Not logged today · {len(wellbeing)} total logged"
 
-    greeting_line = (
-        rhy["findings"][1]["rendered_text"]
-        if len(rhy.get("findings", [])) > 1
-        else (rhy["findings"][0]["rendered_text"] if rhy.get("findings") else "Welcome back to GlyCadence.")
-    )
+    latest_v = round(recent_readings[-1].glucose_mg_dl) if recent_readings else None
+    tir_v = rhy_card.get("tir_pct")
+    if latest_v is not None:
+        if latest_v < 70:
+            greeting_line = f"Latest sugar is {latest_v} mg/dL (low) — take 15g fast sugar and recheck in 15 min."
+        elif latest_v >= 180:
+            greeting_line = f"Latest sugar is {latest_v} mg/dL (high) — lighter low-GL meals & hydration today."
+        else:
+            greeting_line = f"Latest sugar is {latest_v} mg/dL (in target{f' · {tir_v}% TIR' if tir_v is not None else ''}) — keep it steady!"
+    else:
+        greeting_line = "Log your Morning, Mid-Day, or Night sugar to personalize your day."
     out_ov = {
         "patient_id": str(patient.id),
         "display_name": patient.display_name,
@@ -758,9 +764,9 @@ def get_exercise_plan(
         patient=patient,
         query=f"diabetes physical activity exercise safety {patient.diabetes_type}",
         categories=["exercise", "glycemic_targets"],
-        top_k=4,
+        top_k=3,
         include_patient_records=True,
-        refresh_patient=True,
+        refresh_patient=False,
     )
     mover_text = " ".join(f["rendered_text"] for f in mover.get("findings", []))
     verification = verify_rag_recommendation(

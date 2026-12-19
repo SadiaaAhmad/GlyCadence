@@ -9,8 +9,15 @@ class MealsScreen extends StatefulWidget {
   final GlyApiClient api;
   final VoiceService voice;
   final String patientId;
+  final int dataVersion;
 
-  const MealsScreen({super.key, required this.api, required this.voice, required this.patientId});
+  const MealsScreen({
+    super.key,
+    required this.api,
+    required this.voice,
+    required this.patientId,
+    this.dataVersion = 0,
+  });
 
   @override
   State<MealsScreen> createState() => _MealsScreenState();
@@ -38,6 +45,14 @@ class _MealsScreenState extends State<MealsScreen> {
   void initState() {
     super.initState();
     _loadPlan();
+  }
+
+  @override
+  void didUpdateWidget(covariant MealsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.dataVersion != oldWidget.dataVersion) {
+      _loadPlan();
+    }
   }
 
   @override
