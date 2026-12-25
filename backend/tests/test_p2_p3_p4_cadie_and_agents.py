@@ -272,7 +272,7 @@ def test_daily_pulse_medicines_wellbeing_meals_and_profile_update() -> None:
         vr = client.get(f"/api/v1/patients/{pid}/visit-report", headers=headers)
         assert vr.status_code == 200
         vrj = vr.json()
-        assert len(vrj["wellbeing_notes"]) >= 1
+        assert vrj["kindred_insights"]["sessions_analyzed"] >= 1
         assert "weekly_minutes" in vrj["exercise_summary"]
 
         # 4. Log Meal & Make Recipe From Ingredients

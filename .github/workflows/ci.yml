@@ -1,8 +1,8 @@
-name: GlyCadence Backend CI
+name: GlyCadence Backend & MCP CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, day5-ui]
   pull_request:
     branches: [main]
 
@@ -28,7 +28,7 @@ jobs:
     env:
       DATABASE_URL: postgresql+psycopg://postgres:postgres_ci_password@127.0.0.1:5432/glycadence
       JWT_SECRET_KEY: ci-test-jwt-secret-key-at-least-32-chars-long-2026
-      ENVIRONMENT: test
+      APP_ENV: test
 
     steps:
       - name: Checkout repository
@@ -39,12 +39,12 @@ jobs:
         with:
           python-version: "3.11"
           cache: "pip"
-          cache-dependency-path: backend/requirements.lock
+          cache-dependency-path: backend/requirements.txt
 
-      - name: Install locked Python dependencies
+      - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r backend/requirements.lock
+          pip install -r backend/requirements.txt
 
       - name: Run Alembic migrations and round-trip check
         run: |
@@ -52,7 +52,18 @@ jobs:
           alembic downgrade -1
           alembic upgrade head
 
-      - name: Run full pytest suite
+      - name: Run Backend, Multi-Agent & Hybrid RAG test suite
         working-directory: backend
         run: |
-          pytest -v
+          pytest \
+            tests/test_health.py \
+            tests/test_db_constraints.py \
+            tests/test_auth_and_tracking.py \
+            tests/test_security_and_isolation.py \
+            tests/test_p2_p3_p4_cadie_and_agents.py \
+            tests/test_rag_personalization_and_voice.py \
+            -v
+
+      - name: Verify MCP Server (JSON-RPC 2.0 stdio smoke check)
+        run: |
+          python -c "import json, subprocess, sys; p = subprocess.Popen([sys.executable, 'mcp_server/glycadence_mcp.py'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True); out, _ = p.communicate(json.dumps({'jsonrpc':'2.0','id':1,'method':'initialize','params':{}}) + '\n' + json.dumps({'jsonrpc':'2.0','id':2,'method':'tools/list','params':{}}) + '\n', timeout=15); lines = [json.loads(l) for l in out.splitlines() if l.strip()]; tools = lines[1]['result']['tools']; assert len(tools) >= 6, f'Expected >=6 MCP tools, got {len(tools)}'; print('MCP tools verified:', [t['name'] for t in tools])"
