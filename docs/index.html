@@ -1,0 +1,965 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GlyCadence — AI Multi-Agent Diabetes &amp; Wellbeing Companion | CS325 SWE</title>
+  <meta name="description" content="GlyCadence is a clinically grounded multi-agent AI diabetes & wellbeing companion with Hybrid RAG, MCP tool server, modular skills, two-way English & Roman Urdu voice, and a deterministic safety verifier." />
+  <link rel="icon" type="image/png" href="assets/glycadence-logo.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #FAF8F5;
+      --surface: #FFFFFF;
+      --surface-soft: #F4EFE8;
+      --ink: #181A20;
+      --muted: #5C6070;
+      --border: #E8E1D6;
+      --coral: #FF4D4D;
+      --coral-soft: #FFF0EE;
+      --emerald: #189860;
+      --emerald-soft: #E9F9F1;
+      --cobalt: #3E5AE6;
+      --cobalt-soft: #EEF2FF;
+      --amber: #D98A1A;
+      --amber-soft: #FFF6E6;
+      --radius: 22px;
+      --shadow: 0 12px 34px rgba(24, 26, 32, 0.06);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.62;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: inherit; text-decoration: none; }
+    img { max-width: 100%; display: block; }
+
+    /* Navbar */
+    .nav {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(250, 248, 245, 0.88);
+      backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-inner {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 14px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: "Plus Jakarta Sans", sans-serif;
+      font-weight: 800;
+      font-size: 20px;
+      letter-spacing: -0.02em;
+    }
+    .brand img { height: 34px; width: auto; }
+    .brand span { color: var(--coral); }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .nav-links a:hover { color: var(--coral); }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 11px 20px;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: 14px;
+      transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+      cursor: pointer;
+      border: none;
+    }
+    .btn:hover { transform: translateY(-1px); }
+    .btn-primary {
+      background: var(--coral);
+      color: #fff;
+      box-shadow: 0 8px 20px rgba(255, 77, 77, 0.28);
+    }
+    .btn-primary:hover { background: #e83e3e; }
+    .btn-dark {
+      background: var(--ink);
+      color: #fff;
+    }
+    .btn-outline {
+      background: var(--surface);
+      color: var(--ink);
+      border: 1.5px solid var(--border);
+    }
+    .btn-outline:hover { border-color: var(--coral); color: var(--coral); }
+
+    /* Container & Sections */
+    .container {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+    section { padding: 72px 0; }
+    .section-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      background: var(--coral-soft);
+      color: var(--coral);
+      margin-bottom: 14px;
+    }
+    .section-title {
+      font-family: "Plus Jakarta Sans", sans-serif;
+      font-size: clamp(28px, 3.6vw, 40px);
+      font-weight: 800;
+      letter-spacing: -0.025em;
+      line-height: 1.15;
+      margin-bottom: 14px;
+    }
+    .section-lead {
+      font-size: 16.5px;
+      color: var(--muted);
+      max-width: 740px;
+      margin-bottom: 34px;
+    }
+
+    /* Hero */
+    .hero {
+      padding: 68px 0 56px;
+      position: relative;
+      overflow: hidden;
+    }
+    .hero-grid {
+      display: grid;
+      grid-template-columns: 1.25fr 0.95fr;
+      gap: 44px;
+      align-items: center;
+    }
+    .hero h1 {
+      font-family: "Plus Jakarta Sans", sans-serif;
+      font-size: clamp(36px, 5vw, 54px);
+      font-weight: 800;
+      line-height: 1.08;
+      letter-spacing: -0.03em;
+      margin-bottom: 18px;
+    }
+    .hero h1 .accent { color: var(--coral); }
+    .hero-desc {
+      font-size: 17px;
+      color: var(--muted);
+      margin-bottom: 26px;
+      max-width: 600px;
+    }
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 28px;
+    }
+    .team-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .member-pill {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 10px 14px;
+      box-shadow: 0 4px 12px rgba(24, 26, 32, 0.04);
+    }
+    .avatar {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      background: var(--coral-soft);
+      color: var(--coral);
+      font-weight: 800;
+      font-size: 13px;
+      display: grid;
+      place-items: center;
+    }
+    .avatar.cobalt { background: var(--cobalt-soft); color: var(--cobalt); }
+    .member-pill strong { display: block; font-size: 14px; line-height: 1.2; }
+    .member-pill span { font-size: 12px; color: var(--muted); }
+
+    .hero-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 28px;
+      padding: 26px;
+      box-shadow: var(--shadow);
+    }
+    .hero-card-top {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 18px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    .hero-card-top img { height: 54px; width: auto; }
+    .hero-card-top h3 {
+      font-family: "Plus Jakarta Sans", sans-serif;
+      font-size: 19px;
+      font-weight: 800;
+    }
+    .hero-card-top p { font-size: 13px; color: var(--muted); }
+    .stat-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px;
+    }
+    .stat-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 14px;
+    }
+    .stat-box .num {
+      font-family: "Plus Jakarta Sans", sans-serif;
+      font-size: 26px;
+      font-weight: 800;
+      color: var(--ink);
+      line-height: 1.1;
+    }
+    .stat-box .num.coral { color: var(--coral); }
+    .stat-box .num.emerald { color: var(--emerald); }
+    .stat-box .num.cobalt { color: var(--cobalt); }
+    .stat-box .lbl {
+      font-size: 12.5px;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+
+    /* Video Section */
+    .video-shell {
+      background: var(--ink);
+      border-radius: 28px;
+      padding: 20px;
+      box-shadow: 0 22px 50px rgba(24, 26, 32, 0.16);
+    }
+    .video-shell video {
+      width: 100%;
+      border-radius: 18px;
+      display: block;
+      max-height: 620px;
+      background: #0f1117;
+    }
+    .video-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 14px;
+      padding: 4px 8px 0;
+      color: rgba(255, 255, 255, 0.86);
+      font-size: 13.5px;
+    }
+    .chapter-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 18px;
+    }
+    .chapter-pill {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 8px 14px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    /* Cards & Grids */
+    .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      box-shadow: 0 6px 20px rgba(24, 26, 32, 0.035);
+    }
+    .card h3 {
+      font-family: "Plus Jakarta Sans", sans-serif;
+      font-size: 17.5px;
+      font-weight: 800;
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .card p { font-size: 14.5px; color: var(--muted); }
+    .icon-badge {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      display: inline-grid;
+      place-items: center;
+      font-size: 18px;
+      background: var(--coral-soft);
+      flex-shrink: 0;
+    }
+    .icon-badge.emerald { background: var(--emerald-soft); }
+    .icon-badge.cobalt { background: var(--cobalt-soft); }
+    .icon-badge.amber { background: var(--amber-soft); }
+
+    /* Architecture Diagram Frame */
+    .diagram-frame {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 26px;
+      padding: 20px;
+      box-shadow: var(--shadow);
+      margin-bottom: 28px;
+    }
+    .diagram-frame img {
+      width: 100%;
+      border-radius: 14px;
+    }
+
+    /* Interactive Rubric Tabs */
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 20px;
+    }
+    .tab-btn {
+      padding: 10px 18px;
+      border-radius: 999px;
+      border: 1.5px solid var(--border);
+      background: var(--surface);
+      font-family: inherit;
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--muted);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .tab-btn.active {
+      background: var(--ink);
+      color: #fff;
+      border-color: var(--ink);
+    }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    .code-tag {
+      display: inline-block;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      padding: 3px 8px;
+      border-radius: 8px;
+      color: var(--ink);
+      margin: 2px 4px 2px 0;
+    }
+    .pill-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .pill {
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 600;
+      background: var(--surface-soft);
+      color: var(--ink);
+      border: 1px solid var(--border);
+    }
+    .pill.green { background: var(--emerald-soft); color: var(--emerald); border-color: #c2edd9; }
+    .pill.coral { background: var(--coral-soft); color: var(--coral); border-color: #ffd0cb; }
+    .pill.blue { background: var(--cobalt-soft); color: var(--cobalt); border-color: #ced8ff; }
+
+    /* RAG Steps */
+    .rag-step {
+      background: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: 20px;
+      padding: 22px;
+      position: relative;
+    }
+    .rag-num {
+      display: inline-grid;
+      place-items: center;
+      width: 32px;
+      height: 32px;
+      border-radius: 10px;
+      background: var(--coral);
+      color: #fff;
+      font-weight: 800;
+      font-size: 14px;
+      margin-bottom: 12px;
+    }
+    .rag-step.blue .rag-num { background: var(--cobalt); }
+    .rag-step.green .rag-num { background: var(--emerald); }
+
+    .verify-banner {
+      margin-top: 22px;
+      background: var(--emerald-soft);
+      border: 1.5px solid #bfead5;
+      border-radius: 22px;
+      padding: 24px 28px;
+      display: grid;
+      grid-template-columns: 1.2fr 0.8fr;
+      gap: 24px;
+      align-items: center;
+    }
+    .verify-banner ul {
+      list-style: none;
+      display: grid;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .verify-banner li {
+      font-size: 14.5px;
+      color: #164430;
+      padding-left: 22px;
+      position: relative;
+    }
+    .verify-banner li::before {
+      content: "✓";
+      position: absolute;
+      left: 0;
+      font-weight: 800;
+      color: var(--emerald);
+    }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+      padding: 44px 0;
+      margin-top: 40px;
+    }
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+    }
+
+    @media (max-width: 960px) {
+      .hero-grid, .grid-3, .grid-4, .verify-banner { grid-template-columns: 1fr; }
+      .grid-2 { grid-template-columns: 1fr; }
+      .nav-links { display: none; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top Navigation -->
+  <header class="nav">
+    <div class="nav-inner">
+      <a class="brand" href="#top">
+        <img src="assets/glycadence-logo.png" alt="GlyCadence Logo" />
+        <div>Gly<span>Cadence</span></div>
+      </a>
+      <nav class="nav-links">
+        <a href="#about">About</a>
+        <a href="#walkthrough">Walkthrough</a>
+        <a href="#features">Functionalities</a>
+        <a href="#architecture">AI &amp; MCP</a>
+        <a href="#rag">RAG &amp; Safety</a>
+        <a href="#stack">Tech Stack</a>
+        <a href="#team">Team</a>
+      </nav>
+      <a class="btn btn-dark" href="https://github.com/SadiaaAhmad/GlyCadence" target="_blank" rel="noopener">
+        GitHub Repo ↗
+      </a>
+    </div>
+  </header>
+
+  <!-- Hero Section -->
+  <section id="top" class="hero">
+    <div class="container hero-grid">
+      <div>
+        <div class="section-tag">CS325 Software Engineering · Project Showcase</div>
+        <h1>GlyCadence — <span class="accent">Verified Multi-Agent</span> Diabetes &amp; Wellbeing Companion</h1>
+        <p class="hero-desc">
+          An intelligent Android mobile &amp; web companion that unites <strong>7 specialist AI subagents</strong>,
+          <strong>Tool Calling</strong>, an <strong>MCP clinical server</strong>, modular <strong>Agent Skills</strong>,
+          a strict tenant-isolated <strong>Hybrid RAG pipeline</strong>, and a <strong>Deterministic Safety Verifier</strong>
+          so diabetic patients receive trustworthy, culturally authentic care in English &amp; Roman Urdu.
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#walkthrough">▶ Watch 29s Walkthrough</a>
+          <a class="btn btn-outline" href="https://github.com/SadiaaAhmad/GlyCadence" target="_blank" rel="noopener">
+            View Source on GitHub ↗
+          </a>
+        </div>
+        <div class="team-strip">
+          <div class="member-pill">
+            <div class="avatar">SA</div>
+            <div>
+              <strong>Sadia Ahmad</strong>
+              <span>Roll No. 2024553</span>
+            </div>
+          </div>
+          <div class="member-pill">
+            <div class="avatar cobalt">ES</div>
+            <div>
+              <strong>Eshaal Shahab</strong>
+              <span>Roll No. 2024160</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="hero-card">
+        <div class="hero-card-top">
+          <img src="assets/glycadence-logo.png" alt="Cadie Mascot" />
+          <div>
+            <h3>Meet Cadie &amp; Her Care Team</h3>
+            <p>Live on Railway Cloud · Android APK + Next.js Web</p>
+          </div>
+        </div>
+        <div class="stat-grid">
+          <div class="stat-box">
+            <div class="num coral">7 + 1</div>
+            <div class="lbl">Specialist Subagents + CADIE Orchestrator</div>
+          </div>
+          <div class="stat-box">
+            <div class="num cobalt">6 MCP</div>
+            <div class="lbl">Clinical Tools &amp; 6 Modular Agent Skills</div>
+          </div>
+          <div class="stat-box">
+            <div class="num emerald">100%</div>
+            <div class="lbl">Tenant-Isolated Hybrid RAG + Verifier Gate</div>
+          </div>
+          <div class="stat-box">
+            <div class="num">EN + UR</div>
+            <div class="lbl">Two-Way Neural Voice (English &amp; Roman Urdu)</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Project Description -->
+  <section id="about" style="padding-top: 24px;">
+    <div class="container">
+      <div class="section-tag">Project Description</div>
+      <h2 class="section-title">What GlyCadence Is About</h2>
+      <p class="section-lead">
+        People living with Type 1 and Type 2 diabetes make dozens of daily decisions across blood sugar trends, local meals, medication schedules, exercise safety, Ramadan fasting, and mental stress. Generic chatbots hallucinate numbers, ignore allergies or kidney limits, and rarely understand South-Asian diets or emotional burnout.
+      </p>
+      <div class="grid-3">
+        <div class="card">
+          <h3><span class="icon-badge">🎯</span> Real Personalization</h3>
+          <p>Every meal recommendation, exercise check, medication reminder, and chat reply adapts in real time to the patient's live morning, mid-day, and evening glucose readings plus a shared continuous learning memory.</p>
+        </div>
+        <div class="card">
+          <h3><span class="icon-badge emerald">🛡️</span> Clinical Trust &amp; Safety</h3>
+          <p>Urgent safety gates (&lt;70 mg/dL 15-15 rule and &ge;250 mg/dL hydration check) execute deterministically before any LLM call, and every AI draft is audited by our Safety Verifier against ADA 2025, IDF-DAR, and USDA guidelines.</p>
+        </div>
+        <div class="card">
+          <h3><span class="icon-badge cobalt">📱</span> Standalone Mobile &amp; Web</h3>
+          <p>Built as both a standalone Flutter Android APK (with scheduled notification-bar alerts and two-way voice) and a Next.js 16 web application connected to a live FastAPI + PostgreSQL backend on Railway Cloud.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Video Walkthrough (<= 2 min) -->
+  <section id="walkthrough">
+    <div class="container">
+      <div class="section-tag">Video Walkthrough · 0:29 (Under 2 Minutes)</div>
+      <h2 class="section-title">Live App Walkthrough</h2>
+      <p class="section-lead">
+        Watch GlyCadence running live on a physical Pixel 8a Android device — logging sugar, talking to Cadie with Hybrid RAG &amp; voice, switching dynamic Pakistani meals, running the guided workout timer, toggling Dark Mode, receiving scheduled notifications, and exporting a 1-tap Doctor Visit Report PDF.
+      </p>
+      <div class="video-shell">
+        <video controls playsinline preload="metadata" poster="assets/video_poster.png">
+          <source src="assets/GlyCadence_App_Demo.mp4" type="video/mp4" />
+          Your browser does not support HTML5 video.
+          <a href="assets/GlyCadence_App_Demo.mp4" style="color:#FF4D4D;text-decoration:underline;">Download the walkthrough video (MP4)</a>.
+        </video>
+        <div class="video-meta">
+          <span><strong>GlyCadence Live Walkthrough</strong> · Duration: 0:29 · Audio Included</span>
+          <span>Flutter Android Release APK + Railway Cloud Backend</span>
+        </div>
+      </div>
+      <div class="chapter-pills">
+        <span class="chapter-pill">1. 1-Tap Log Sugar &amp; 7-Day Curve</span>
+        <span class="chapter-pill">2. Ask Cadie Voice + Hybrid RAG</span>
+        <span class="chapter-pill">3. Dynamic Pakistani Meals &amp; Kitchen Chef</span>
+        <span class="chapter-pill">4. Pre-Workout Safety &amp; Exercise Timer</span>
+        <span class="chapter-pill">5. Dose Diary, Kindred &amp; Ramadan Guide</span>
+        <span class="chapter-pill">6. Dark Mode, Push Alerts &amp; Doctor PDF</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Project Functionalities -->
+  <section id="features">
+    <div class="container">
+      <div class="section-tag">Project Functionalities</div>
+      <h2 class="section-title">Everything Built for Daily Diabetes Care</h2>
+      <p class="section-lead">
+        Every screen is backed by live PostgreSQL persistence, shared patient learning, and real-time multi-agent coordination.
+      </p>
+      <div class="grid-4">
+        <div class="card">
+          <h3><span class="icon-badge">📈</span> Today &amp; Glucose Curve</h3>
+          <p>Interactive 7-day calendar &amp; dynamic glucose curve with 70–180 mg/dL target band, 1-tap Log Sugar pulse, and synced Up Next Today shortcuts.</p>
+        </div>
+        <div class="card">
+          <h3><span class="icon-badge cobalt">🎙️</span> Ask Cadie Chat &amp; Voice</h3>
+          <p>Persistent multi-turn chat window with two-way voice (smooth Neural English + South-Asian Roman Urdu), saved session history, and user-controlled delete.</p>
+        </div>
+        <div class="card">
+          <h3><span class="icon-badge amber">🍛</span> Unified Pakistani Meals</h3>
+          <p>Single source of truth across My Plan, Cadie &amp; Today: glucose-reactive Breakfast/Lunch/Snack/Dinner recommendations with photos, recipes &amp; GL scores.</p>
+        </div>
+        <div class="card">
+          <h3><span class="icon-badge emerald">👨‍🍳</span> Exact-Quantity Kitchen Chef</h3>
+          <p>Type whatever ingredients &amp; quantities you have (e.g., <em>300g chicken, 3 eggs, 1/2 cup rice</em>) for strict USDA-scaled macros and step-by-step cooking instructions.</p>
+        </div>
+        <div class="card">
+          <h3><span class="icon-badge">💊</span> Dose Diary &amp; ADA Safety</h3>
+          <p>Medication tracking (taken/delayed/skipped), refill countdowns, and ADA 2025 discussion points checking eGFR renal safety and hypoglycemia buffers.</p>
+        </div>
+        <div class="card">
+          <h3><span class="icon-badge cobalt">💛</span> Kindred Wellbeing Chat</h3>
+          <p>Empathetic mental health companion that remembers emotional triggers across sessions and synthesizes clinician-ready insights (never raw chat logs) for doctors.</p>
+        </div>
+        <div class="card">
+          <h3><span class="icon-badge amber">🌙</span> Roza Guide &amp; Mover</h3>
+          <p>Deterministic IDF-DAR 2021 Ramadan risk check + adaptive Suhoor/Iftar plans, alongside Mover's pre-workout glucose safety check and guided walking/strength timer.</p>
+        </div>
+        <div class="card">
+          <h3><span class="icon-badge emerald">📄</span> Doctor PDF &amp; Alerts</h3>
+          <p>1-tap printable Doctor Visit Report PDF summarizing glucose stats, Kindred clinical insights &amp; visit questions, plus scheduled Android notification-bar reminders.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Subagents, Tool Calling, MCP, Skills -->
+  <section id="architecture">
+    <div class="container">
+      <div class="section-tag">Core SWE &amp; Agentic Architecture</div>
+      <h2 class="section-title">Subagents, Tool Calling, MCP &amp; Skills</h2>
+      <p class="section-lead">
+        GlyCadence is engineered with a clean, modular multi-agent architecture where every specialist agent shares one Patient Learning Memory and passes through our deterministic Safety Verifier.
+      </p>
+
+      <div class="diagram-frame">
+        <img src="assets/arch_diagram.png" alt="GlyCadence Full System & Multi-Agent Architecture Diagram" />
+      </div>
+
+      <div class="tabs" role="tablist">
+        <button class="tab-btn active" data-tab="subagents">7 Specialist Subagents</button>
+        <button class="tab-btn" data-tab="toolcalling">Tool Calling</button>
+        <button class="tab-btn" data-tab="mcp">MCP Server</button>
+        <button class="tab-btn" data-tab="skills">Agent Skills</button>
+      </div>
+
+      <!-- Tab 1: Subagents -->
+      <div id="tab-subagents" class="tab-panel active">
+        <div class="grid-3">
+          <div class="card">
+            <h3>CADIE Orchestrator</h3>
+            <p>Central router (<span class="code-tag">backend/app/agents/cadie.py</span>) running urgent safety gates first, classifying intents, invoking specialist subagents, retrieving Hybrid RAG context, and running safety verification.</p>
+          </div>
+          <div class="card">
+            <h3>Rhythm &amp; Plate Agents</h3>
+            <p><strong>Rhythm</strong> computes TIR, nocturnal low safety, and recent glucose trends. <strong>Plate &amp; Chef</strong> builds glucose-reactive Pakistani meal plans and exact-quantity USDA recipes.</p>
+          </div>
+          <div class="card">
+            <h3>Dose Diary, Kindred &amp; Roza</h3>
+            <p><strong>Dose Diary</strong> checks ADA 2025 medication &amp; eGFR safety. <strong>Kindred</strong> provides empathetic wellbeing chat + clinical synthesis. <strong>Roza Guide</strong> computes IDF-DAR Ramadan fasting safety.</p>
+          </div>
+          <div class="card">
+            <h3>Mover &amp; Visit Notes</h3>
+            <p><strong>Mover</strong> validates pre-workout glucose safety (100–249 mg/dL) and tracks weekly aerobic/strength progress. <strong>Visit Notes</strong> compiles the 1-tap Doctor Report PDF.</p>
+          </div>
+          <div class="card">
+            <h3>Shared Learning Engine</h3>
+            <p><span class="code-tag">backend/app/services/patient_learning.py</span> continuously learns food likes/dislikes, allergies, routines, emotional triggers &amp; symptoms across every chat and log.</p>
+          </div>
+          <div class="card">
+            <h3>Deterministic Safety Verifier</h3>
+            <p><span class="code-tag">backend/app/agents/verifier.py</span> &amp; <span class="code-tag">reliability.py</span> audit every draft for numeric grounding, causal overclaims, unsafe dosing advice, and dietary contradictions.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 2: Tool Calling -->
+      <div id="tab-toolcalling" class="tab-panel">
+        <div class="card">
+          <h3>Structured Deterministic Tool Calling</h3>
+          <p style="margin-bottom: 14px;">
+            Rather than letting an LLM guess clinical math or medication safety, GlyCadence invokes typed Python &amp; Google ADK tools (<span class="code-tag">adk_agent/glycadence_adk/agent.py</span>, <span class="code-tag">backend/app/agents/cadie.py</span>, <span class="code-tag">backend/app/agents/specialists.py</span>) before synthesis:
+          </p>
+          <div class="grid-2">
+            <div>
+              <p><strong>1. Urgent Glucose Safety Tool</strong> — <span class="code-tag">detect_urgent_safety_trigger</span> &amp; <span class="code-tag">check_glucose_target_status</span> enforce 15-15 hypoglycemia (&lt;70) and &ge;250 mg/dL rules before any LLM call.</p>
+              <p style="margin-top:10px;"><strong>2. Unified Meal Plan &amp; USDA Calculator Tool</strong> — <span class="code-tag">compute_personalized_meal_plan</span> &amp; <span class="code-tag">evaluate_meal_suitability</span> compute exact net carbs, sugar, fibre, protein, fat, kcal, and GL.</p>
+            </div>
+            <div>
+              <p><strong>3. IDF-DAR &amp; Pre-Workout Safety Tools</strong> — <span class="code-tag">compute_idf_dar_risk</span> &amp; <span class="code-tag">check_pre_workout_safety</span> return structured risk tiers and mandatory safety thresholds.</p>
+              <p style="margin-top:10px;"><strong>4. Memory &amp; Hybrid RAG Retriever Tools</strong> — <span class="code-tag">extract_and_learn_from_text</span> &amp; <span class="code-tag">retrieve_hybrid</span> ground every turn in clinical guidelines + patient history.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 3: MCP -->
+      <div id="tab-mcp" class="tab-panel">
+        <div class="card">
+          <h3>Model Context Protocol (MCP) Server — <span class="code-tag">mcp_server/glycadence_mcp.py</span></h3>
+          <p style="margin-bottom: 14px;">
+            Exposes GlyCadence's clinical tools over standard MCP (FastMCP &amp; JSON-RPC 2.0 stdio transport) so any MCP-compatible host or agent runtime can call our verified clinical guards directly:
+          </p>
+          <div class="pill-list">
+            <span class="pill blue">check_glucose_safety</span>
+            <span class="pill coral">evaluate_meal_glycemic_load</span>
+            <span class="pill blue">check_ramadan_idf_dar_risk</span>
+            <span class="pill coral">check_pre_workout_safety</span>
+            <span class="pill green">verify_clinical_reply</span>
+            <span class="pill blue">query_clinical_knowledge</span>
+          </div>
+          <p style="margin-top: 14px; font-size: 13.5px;">
+            Run locally via <span class="code-tag">python mcp_server/glycadence_mcp.py</span> — supports <span class="code-tag">initialize</span>, <span class="code-tag">tools/list</span>, and <span class="code-tag">tools/call</span>.
+          </p>
+        </div>
+      </div>
+
+      <!-- Tab 4: Skills -->
+      <div id="tab-skills" class="tab-panel">
+        <div class="grid-3">
+          <div class="card">
+            <h3>glycemic-rhythm</h3>
+            <p><span class="code-tag">skills/glycemic-rhythm/SKILL.md</span> — TIR (70–180), nocturnal low tracking, drift analysis &amp; urgent 15-15 rules.</p>
+          </div>
+          <div class="card">
+            <h3>pakistani-meal-planner</h3>
+            <p><span class="code-tag">skills/pakistani-meal-planner/SKILL.md</span> — Glucose-reactive Pakistani meals, strict allergy filters &amp; Kitchen Chef scaling.</p>
+          </div>
+          <div class="card">
+            <h3>medication-safety-ada</h3>
+            <p><span class="code-tag">skills/medication-safety-ada/SKILL.md</span> — ADA 2025 medication tracking, renal eGFR limits &amp; non-prescriptive safety.</p>
+          </div>
+          <div class="card">
+            <h3>kindred-wellbeing</h3>
+            <p><span class="code-tag">skills/kindred-wellbeing/SKILL.md</span> — Empathetic mental health chat, trigger learning &amp; doctor clinical synthesis.</p>
+          </div>
+          <div class="card">
+            <h3>ramadan-idf-dar</h3>
+            <p><span class="code-tag">skills/ramadan-idf-dar/SKILL.md</span> — IDF-DAR 2021 fasting risk score, break-fast thresholds &amp; Suhoor/Iftar guidance.</p>
+          </div>
+          <div class="card">
+            <h3>clinical-rag-verifier</h3>
+            <p><span class="code-tag">skills/clinical-rag-verifier/SKILL.md</span> — Tenant-isolated Hybrid Dense+BM25 RAG and deterministic output verification.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- RAG Pipeline & Reliability -->
+  <section id="rag">
+    <div class="container">
+      <div class="section-tag">RAG Pipeline &amp; Verified Reliability</div>
+      <h2 class="section-title">How Our RAG Works &amp; Why Results Are Trustworthy</h2>
+      <p class="section-lead">
+        In simple terms: GlyCadence never asks an AI to guess medical facts from memory. Every recommendation follows a 4-stage Retrieve → Ground → Verify pipeline stored in PostgreSQL.
+      </p>
+
+      <div class="grid-4">
+        <div class="rag-step">
+          <div class="rag-num">1</div>
+          <h3>Trusted Sources + Private Data</h3>
+          <p>Indexes authoritative <strong>ADA 2025</strong>, <strong>IDF-DAR 2021</strong>, and <strong>USDA</strong> clinical documents alongside each patient's own glucose, meals, meds, labs &amp; memory into <span class="code-tag">rag_chunks</span>.</p>
+        </div>
+        <div class="rag-step blue">
+          <div class="rag-num">2</div>
+          <h3>Tenant-Isolated Hybrid Search</h3>
+          <p>Combines <strong>Dense Cosine</strong> vector similarity + <strong>BM25</strong> keyword matching using <strong>Reciprocal Rank Fusion (RRF)</strong>, strictly filtered to <span class="code-tag">scope='global' OR patient_id=you</span>.</p>
+        </div>
+        <div class="rag-step">
+          <div class="rag-num">3</div>
+          <h3>Grounded LLM Synthesis</h3>
+          <p><strong>Gemini 3.5 Flash-Lite</strong> drafts warm plain-English or Roman Urdu answers strictly using retrieved context and verified specialist outputs — honestly stating when data is missing.</p>
+        </div>
+        <div class="rag-step green">
+          <div class="rag-num">4</div>
+          <h3>Deterministic Safety Gate</h3>
+          <p>Cross-checks every number, catches causal or prescriptive dose overclaims, enforces allergies &amp; kidney eGFR bounds, repairs/blocks unsafe drafts, and attaches traceable source citations.</p>
+        </div>
+      </div>
+
+      <div class="verify-banner">
+        <div>
+          <h3 style="font-family:'Plus Jakarta Sans',sans-serif;font-size:20px;color:#0f3a27;">Verified by Automated Tests &amp; Live Clinical Guards</h3>
+          <ul>
+            <li><strong>100% Tenant Isolation:</strong> Automated <span class="code-tag">pytest</span> suite proves Patient A's private records can never appear in Patient B's retrieval.</li>
+            <li><strong>Zero Made-Up Numbers:</strong> Numeric grounding rejects any unverified blood sugar or nutrition figure before display.</li>
+            <li><strong>Contradiction &amp; Allergy Blocking:</strong> Automatically flags unsafe suggestions (e.g., Metformin at eGFR &lt; 30, stopping T1D insulin, or violating gluten-free/vegetarian restrictions).</li>
+            <li><strong>Transparent Citations:</strong> Every clinical recommendation links directly to ADA 2025, IDF-DAR, or USDA sources.</li>
+          </ul>
+        </div>
+        <div>
+          <img src="assets/code_walkthrough.png" alt="GlyCadence Safety Verifier & CADIE Code Walkthrough" style="border-radius:14px;border:1px solid #bfead5;box-shadow:0 8px 20px rgba(0,0,0,0.08);" />
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Tools, Technologies & AI Models Used -->
+  <section id="stack">
+    <div class="container">
+      <div class="section-tag">Tools, Technologies &amp; AI Models</div>
+      <h2 class="section-title">Complete Engineering Stack</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3><span class="icon-badge">🤖</span> AI Models &amp; Agent Frameworks</h3>
+          <div class="pill-list">
+            <span class="pill coral">Google Gemini 3.5 Flash-Lite (v1 SDK)</span>
+            <span class="pill blue">LangGraph Multi-Agent Orchestration</span>
+            <span class="pill blue">Google ADK Tool Wrapper</span>
+            <span class="pill green">MCP Server (FastMCP / JSON-RPC 2.0)</span>
+            <span class="pill">Hybrid Dense Cosine + BM25 RRF RAG</span>
+            <span class="pill">Deterministic Clinical Verifier</span>
+          </div>
+        </div>
+        <div class="card">
+          <h3><span class="icon-badge cobalt">📱</span> Mobile &amp; Voice (Android)</h3>
+          <div class="pill-list">
+            <span class="pill blue">Flutter &amp; Dart (Release APK)</span>
+            <span class="pill coral">Dual Neural TTS (EN + Roman Urdu)</span>
+            <span class="pill">Speech-to-Text Mic Input</span>
+            <span class="pill">fl_chart Interactive Glucose Curves</span>
+            <span class="pill green">Android Scheduled Notifications</span>
+            <span class="pill">1-Tap PDF Export (pdf / printing)</span>
+          </div>
+        </div>
+        <div class="card">
+          <h3><span class="icon-badge amber">🌐</span> Web Application</h3>
+          <div class="pill-list">
+            <span class="pill">Next.js 16 + React 19 + TypeScript</span>
+            <span class="pill">Tailwind CSS</span>
+            <span class="pill">Recharts Analytics &amp; AGP Curves</span>
+            <span class="pill">Web Speech API Voice Assistant</span>
+            <span class="pill">Multi-Profile Switcher &amp; Dark Mode</span>
+          </div>
+        </div>
+        <div class="card">
+          <h3><span class="icon-badge emerald">☁️</span> Backend, Data &amp; Cloud</h3>
+          <div class="pill-list">
+            <span class="pill green">FastAPI (Python 3.11)</span>
+            <span class="pill blue">PostgreSQL + SQLAlchemy + Alembic</span>
+            <span class="pill">Railway Cloud Hosting &amp; Docker</span>
+            <span class="pill">JWT Auth + SHA-256 Audit Logs</span>
+            <span class="pill">ShanghaiT2DM / CGMacros / USDA Datasets</span>
+            <span class="pill">pytest Automated Safety Suite</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Team & Repository -->
+  <section id="team">
+    <div class="container">
+      <div class="section-tag">Project Team &amp; Code Repository</div>
+      <h2 class="section-title">Meet the Team Behind GlyCadence</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3><span class="avatar">SA</span> Sadia Ahmad · 2024553</h3>
+          <p style="margin-top:8px;">
+            Architected the <strong>CADIE Multi-Agent Orchestrator</strong>, <strong>Hybrid Dense + BM25 RAG Pipeline</strong>,
+            <strong>Shared Patient Learning Memory</strong>, <strong>Flutter Android Mobile App</strong> (Dual English &amp; Roman Urdu Neural Voice, Scheduled Notifications, 1-Tap Doctor PDF), <strong>MCP Clinical Server</strong>, and <strong>Railway Cloud Deployment</strong>.
+          </p>
+        </div>
+        <div class="card">
+          <h3><span class="avatar cobalt">ES</span> Eshaal Shahab · 2024160</h3>
+          <p style="margin-top:8px;">
+            Built the <strong>Specialist Clinical Subagents</strong> (Rhythm, Plate &amp; Kitchen Chef, Dose Diary, Kindred, Roza Guide, Mover, Visit Notes), <strong>Deterministic Safety &amp; Contradiction Verifier</strong>, <strong>Modular Agent Skills</strong>, <strong>USDA Pakistani Meal Catalog</strong>, and <strong>Next.js 16 Web Application</strong>.
+          </p>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:24px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:18px;background:var(--ink);color:#fff;border-color:var(--ink);">
+        <div>
+          <h3 style="color:#fff;margin-bottom:4px;">Explore the Complete Open-Source Repository</h3>
+          <p style="color:rgba(255,255,255,0.75);font-size:14.5px;">
+            Includes FastAPI backend, LangGraph &amp; ADK agents, Hybrid RAG, MCP server, Agent Skills, Flutter mobile app, Next.js web app, and automated pytest safety verification.
+          </p>
+        </div>
+        <a class="btn btn-primary" href="https://github.com/SadiaaAhmad/GlyCadence" target="_blank" rel="noopener">
+          github.com/SadiaaAhmad/GlyCadence ↗
+        </a>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <div class="container footer-inner">
+      <div class="brand">
+        <img src="assets/glycadence-logo.png" alt="GlyCadence" />
+        <div>Gly<span>Cadence</span></div>
+      </div>
+      <div style="font-size:13.5px;color:var(--muted);">
+        CS325 Software Engineering · Sadia Ahmad (2024553) &amp; Eshaal Shahab (2024160) · Informational companion, not medical advice.
+      </div>
+      <a class="btn btn-outline" href="https://github.com/SadiaaAhmad/GlyCadence" target="_blank" rel="noopener">
+        GitHub Repository ↗
+      </a>
+    </div>
+  </footer>
+
+  <script>
+    const buttons = document.querySelectorAll('.tab-btn');
+    const panels = document.querySelectorAll('.tab-panel');
+    buttons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        buttons.forEach((b) => b.classList.remove('active'));
+        panels.forEach((p) => p.classList.remove('active'));
+        btn.classList.add('active');
+        const target = document.getElementById('tab-' + btn.dataset.tab);
+        if (target) target.classList.add('active');
+      });
+    });
+  </script>
+</body>
+</html>
